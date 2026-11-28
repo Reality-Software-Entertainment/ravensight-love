@@ -115,15 +115,21 @@ local function camelWord(p)
   return true
 end
 
--- A word part (contract 7): an acronym of 1 to 6 capitals or digits, or
--- lowercase under 32 characters, or CamelCase of any length. Outside an
--- acronym its digits are one run of at most 4 at its end (slot2, Level2),
--- so abc123def456 is not a word.
+-- Contract 7 (the server's rule 6). Scrubbing wins on doubt: these keep
+-- rules only ever narrow.
+--
+-- A word part: lowercase, CamelCase or an acronym of 1 to 6 capitals or
+-- digits, always under 32 characters. Its digits are one run of at most 4 at
+-- its end (slot2, Level2, 2026), and an acronym with both a capital and a
+-- digit is at most 3 characters (UE5, X86), so abc123def456 and AB12 are not.
 local function isWordPart(p)
-  if #p >= 1 and #p <= 6 and p:match('^[%u%d]+$') then return true end
-  if not ((lowerWord(p) and #p < 32) or camelWord(p)) then return false end
+  if #p == 0 or #p >= 32 then return false end
+  local acronym = #p <= 6 and p:match('^[%u%d]+$') ~= nil
+  if not (lowerWord(p) or camelWord(p) or acronym) then return false end
   local digits = p:match('^%D*(%d*)$')
-  return digits ~= nil and #digits <= 4
+  if digits == nil or #digits > 4 then return false end
+  if acronym and p:find('%u') and p:find('%d') and #p > 3 then return false end
+  return true
 end
 
 -- Made of words: split on _ or -, every part is empty or a word part.
@@ -134,44 +140,41 @@ local function isWords(p)
   return true
 end
 
--- A file extension after a path: a dot and 1 to 6 letters or digits that
--- end there (no letter or digit after them), or a dot and [ (a run already
--- scrubbed, so a second scrub changes nothing).
+-- A real extension: a dot, 1 to 6 letters or digits, then the end or a
+-- character that cannot continue a run, so .a1b2c3d4e5 and .gd_<secret>
+-- are not extensions.
 local function isExtension(after)
-  if after:sub(1, 1) ~= '.' then return false end
-  if after:sub(2, 2) == '[' then return true end
-  local ext = after:match('^%.(%w+)')
-  return ext ~= nil and #ext <= 6
+  local ext, rest = after:match('^%.(%w+)(.?)')
+  if not ext or #ext > 6 then return false end
+  return rest == '' or not rest:find('^[%w%+/=_%-]')
 end
 
--- A run with a / is a path only with its shape AND evidence: it starts with
--- / (absolute, res://, C:/, /Game/), comes right after . (a host or file
--- name), or is followed by a file extension.
-local function isPath(run, before, after)
+-- A name: no digit, no /, made of words, and where code names sit: followed
+-- by ( or " (", or right after . or ::. Quotes are not enough.
+local function isName(run, before, after)
+  if run:find('[%d/]') then return false end
+  local code = after:sub(1, 1) == '(' or after:sub(1, 2) == ' (' or before:sub(-1) == '.' or before == '::'
+  return code and isWords(run)
+end
+
+-- A path: a /, every piece empty or under 32 and made of words, and evidence:
+-- it starts with / (absolute, res://, user://, C:/) or a real extension
+-- follows it.
+local function isPath(run, after)
   if not run:find('/', 1, true) then return false end
-  if run:sub(1, 1) ~= '/' and before:sub(-1) ~= '.' and not isExtension(after) then return false end
+  if run:sub(1, 1) ~= '/' and not isExtension(after) then return false end
   for piece in (run .. '/'):gmatch('([^/]*)/') do
-    if not isWords(piece) then return false end
+    if piece ~= '' and (#piece >= 32 or not isWords(piece)) then return false end
   end
   return true
-end
-
--- Contract 7: a long run is a token unless it is a name or a path. A name
--- (no digit, no /, made of words) stays only where code names sit: followed
--- by ( or " (", or right after . or ::. So a digit-free secret is caught.
-local function keepRun(run, before, after)
-  if not run:find('[%d/]') then
-    local code = after:sub(1, 1) == '(' or after:sub(1, 2) == ' (' or before:sub(-1) == '.' or before == '::'
-    return code and isWords(run)
-  end
-  return isPath(run, before, after)
 end
 
 local function scrubLongRuns(text)
   return (text:gsub('()([%w%+/=_%-]+)', function(at, run)
     if #run < 32 then return run end
     local before = text:sub(math.max(1, at - 2), at - 1)
-    if keepRun(run, before, text:sub(at + #run, at + #run + 7)) then return run end
+    local after = text:sub(at + #run, at + #run + 7)
+    if isName(run, before, after) or isPath(run, after) then return run end
     return '[token]'
   end))
 end

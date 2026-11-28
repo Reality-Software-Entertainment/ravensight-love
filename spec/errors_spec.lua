@@ -23,8 +23,13 @@ local VECTORS = {
   { 'run 0123456789abcdef0123456789abcdef and OnPointerClickHandlerImplementationXYZ', 'run [token] and [token]' },
   { 'at Menu.OnPointerClick_HandlerImplementation_ForTheMenu', 'at Menu.OnPointerClick_HandlerImplementation_ForTheMenu' },
   { 'at OnPointerClick_HandlerImplementation_ForTheMenu alone', 'at [token] alone' },
-  { 'at Menu.OnPointerClickHandlerImplementationForTheMenu()', 'at Menu.OnPointerClickHandlerImplementationForTheMenu()' },
-  { 'POST api.example.com/v1/leaderboards/weekly/global 500', 'POST api.example.com/v1/leaderboards/weekly/global 500' },
+  -- Every word part is under 32, CamelCase included, even in a call; a
+  -- preceding . is not path evidence, only a leading / or a real extension.
+  { 'at Menu.OnPointerClickHandlerImplementationForTheMenu()', 'at Menu.[token]()' },
+  { 'POST api.example.com/v1/leaderboards/weekly/global 500', 'POST api.example.[token] 500' },
+  { 'at UE5/Plugins/Inventory/Source/Slots/Arena.cpp:3', 'at UE5/Plugins/Inventory/Source/Slots/Arena.cpp:3' },
+  { 'at AB12/Plugins/Inventory/Source/Slots/Arena.cpp:3', 'at [token].cpp:3' },
+  { 'at addons/inventory/ui/slots/controller.gd_x now', 'at [token].gd_x now' },
   { 'at addons/inventory/ui/slots/controller.gd:3', 'at addons/inventory/ui/slots/controller.gd:3' },
   { 'at addons/inventory/ui/slots/controller.abcdefg now', 'at [token].abcdefg now' },
   { 'load /v1/files/abc123def456ghi789/report_final', 'load [token]' },

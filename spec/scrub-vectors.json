@@ -238,9 +238,9 @@
       "out": "at Inventory::on_inventory_slot_gui_input_received"
     },
     {
-      "name": "request message path stays",
+      "name": "request message with a long path is a token",
       "in": "POST api.example.com/v1/leaderboards/weekly/global 500",
-      "out": "POST api.example.com/v1/leaderboards/weekly/global 500"
+      "out": "POST api.example.[token] 500"
     },
     {
       "name": "path before a long run is a token, the same on a second scrub",
@@ -248,9 +248,9 @@
       "out": "dir [token].[token] end"
     },
     {
-      "name": "long class name in a frame path stays",
+      "name": "path piece of 32 or more characters is a token",
       "in": "at Assets/Scripts/SomeVeryLongCamelCaseClassNameWithoutDigits.cs:12",
-      "out": "at Assets/Scripts/SomeVeryLongCamelCaseClassNameWithoutDigits.cs:12"
+      "out": "at [token].cs:12"
     },
     {
       "name": "absolute path with a blob piece is a token",
@@ -268,9 +268,34 @@
       "out": "open Content/Maps/Arena/Sublevels/Level2.umap now"
     },
     {
-      "name": "path before a short extension and a long run stays the same on a second scrub",
+      "name": "extension followed by run characters is not an extension",
       "in": "at addons/inventory/ui/slots/controller.gd_wJalrXUtnFEMIKMDENGbPxRfiCYEXAMPLEKEY",
-      "out": "at addons/inventory/ui/slots/controller.[token]"
+      "out": "at [token].[token]"
+    },
+    {
+      "name": "run after a dot is not a path",
+      "in": "cfg.inventory/slots/controller/arena_night_variant end",
+      "out": "cfg.[token] end"
+    },
+    {
+      "name": "camel case name of 32 or more is a token even in a call",
+      "in": "at Menu.SomeVeryLongCamelCaseClassNameWithoutDigits()",
+      "out": "at Menu.[token]()"
+    },
+    {
+      "name": "short extension before a colon stays",
+      "in": "at res://addons/inventory/ui/slots/inventory_slot.gd:3",
+      "out": "at res://addons/inventory/ui/slots/inventory_slot.gd:3"
+    },
+    {
+      "name": "grouped uppercase blobs in a path are a token",
+      "in": "load /AB12/CD34/EF56/GH78/IJ90/KL12/MN34",
+      "out": "load [token]"
+    },
+    {
+      "name": "short engine acronym with a trailing digit stays",
+      "in": "at /Game/UE5/Textures/Arena_Night_Variant_Two",
+      "out": "at /Game/UE5/Textures/Arena_Night_Variant_Two"
     }
   ]
 }

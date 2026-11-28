@@ -21,7 +21,9 @@ local VECTORS = {
   { 'v6 2001:0db8:85a3:0000:0000:8a2e:0370:7334 and ::1 and fe80::1ff:fe23:4567:890a and Foo::bar and 12:30:45', 'v6 [ip] and [ip] and [ip] and Foo::bar and 12:30:45' },
   -- Contract 7: one name part of 32 or more characters is a token; parts under 32 stay.
   { 'run 0123456789abcdef0123456789abcdef and OnPointerClickHandlerImplementationXYZ', 'run [token] and [token]' },
-  { 'at OnPointerClick_HandlerImplementation_ForTheMenu', 'at OnPointerClick_HandlerImplementation_ForTheMenu' },
+  { 'at Menu.OnPointerClick_HandlerImplementation_ForTheMenu', 'at Menu.OnPointerClick_HandlerImplementation_ForTheMenu' },
+  { 'at OnPointerClick_HandlerImplementation_ForTheMenu alone', 'at [token] alone' },
+  { 'load /v1/files/abc123def456ghi789/report_final', 'load [token]' },
   { 'dir ab12cd/ef34gh/ij56kl/mn78op/qr90st/uv12wx', 'dir [token]' },
   { 'at /Game/Maps/Level2/Sublevels/Arena_Night_Variant_Two', 'at /Game/Maps/Level2/Sublevels/Arena_Night_Variant_Two' },
   -- Contract 7: a slashed run needs a leading / or an extension to be a path.
@@ -55,8 +57,12 @@ return {
     for _, v in ipairs(VECTORS) do eq(Errors.scrub(Errors.scrub(v[1])), v[2]) end
     eq(Errors.scrub(nil), nil); eq(Errors.scrub(5), 5); eq(Errors.scrub(''), '')
   end },
-  { 'a 32 character run with no digit survives, one with a digit does not', function()
-    eq(Errors.scrub('on_pointer_click_handler_for_the_menu'), 'on_pointer_click_handler_for_the_menu')
+  { 'a long name with no digit survives where code names sit, one with a digit does not', function()
+    eq(Errors.scrub('on_pointer_click_handler_for_the_menu()'), 'on_pointer_click_handler_for_the_menu()')
+    eq(Errors.scrub('at Menu.on_pointer_click_handler_for_the_menu'), 'at Menu.on_pointer_click_handler_for_the_menu')
+    eq(Errors.scrub('at Menu::on_pointer_click_handler_for_the_menu'), 'at Menu::on_pointer_click_handler_for_the_menu')
+    eq(Errors.scrub('on_pointer_click_handler_for_the_menu'), '[token]', 'contract 7: no call or member context')
+    eq(Errors.scrub("'on_pointer_click_handler_for_the_menu'"), "'[token]'", 'quotes are not context')
     eq(Errors.scrub(string.rep('a', 31) .. '1'), '[token]')
     eq(Errors.scrub(string.rep('a', 30) .. '1'), string.rep('a', 30) .. '1')
   end },

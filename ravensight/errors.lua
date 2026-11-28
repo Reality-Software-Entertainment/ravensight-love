@@ -119,11 +119,20 @@ local function pathPart(p)
   return lowerWord(p) or camelWord(p) or (#p >= 1 and #p <= 6 and p:match('^[%u%d]+$') ~= nil)
 end
 
--- Made of words: split on _ or -, every part is empty or a word part
--- (lowercase, CamelCase or an acronym) under 32 characters.
+-- A word part: lowercase, CamelCase or an acronym, under 32 characters.
+-- Outside an acronym its digits are one run of at most 4 at its end (slot2,
+-- Level2, 2026), so abc123def456 is not a word (contract 7).
+local function isWordPart(p)
+  if #p >= 32 or not pathPart(p) then return false end
+  if #p <= 6 and p:match('^[%u%d]+$') then return true end
+  local digits = p:match('^%D*(%d*)$')
+  return digits ~= nil and #digits <= 4
+end
+
+-- Made of words: split on _ or -, every part is empty or a word part.
 local function isWords(p)
   for part in (p .. '_'):gmatch('([^_%-]*)[_%-]') do
-    if part ~= '' and (#part >= 32 or not pathPart(part)) then return false end
+    if part ~= '' and not isWordPart(part) then return false end
   end
   return true
 end
@@ -145,17 +154,22 @@ local function isPath(run, after)
   return true
 end
 
--- Contract 7: a long run is a token unless it is a name (no digit, no /,
--- made of words) or a path, so a digit-free secret is caught too.
-local function keepRun(run, after)
-  if not run:find('[%d/]') then return isWords(run) end
+-- Contract 7: a long run is a token unless it is a name or a path. A name
+-- (no digit, no /, made of words) stays only where code names sit: followed
+-- by ( or " (", or right after . or ::. So a digit-free secret is caught.
+local function keepRun(run, before, after)
+  if not run:find('[%d/]') then
+    local code = after:sub(1, 1) == '(' or after == ' (' or before:sub(-1) == '.' or before == '::'
+    return code and isWords(run)
+  end
   return isPath(run, after)
 end
 
 local function scrubLongRuns(text)
   return (text:gsub('()([%w%+/=_%-]+)', function(at, run)
     if #run < 32 then return run end
-    if keepRun(run, text:sub(at + #run, at + #run + 1)) then return run end
+    local before = text:sub(math.max(1, at - 2), at - 1)
+    if keepRun(run, before, text:sub(at + #run, at + #run + 1)) then return run end
     return '[token]'
   end))
 end

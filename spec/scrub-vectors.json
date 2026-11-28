@@ -191,6 +191,51 @@
       "name": "scheme path with no extension stays",
       "in": "open user://saves/profile_slot2/autosave_backup failed",
       "out": "open user://saves/profile_slot2/autosave_backup failed"
+    },
+    {
+      "name": "url path with opaque ids is a token",
+      "in": "GET https://api.example.com/v1/download/abc123def456ghi789/tok9f86d081884c7d",
+      "out": "GET https://api.example.[token]"
+    },
+    {
+      "name": "absolute path with opaque ids is a token",
+      "in": "load /v1/download/abc123def456ghi789/tok9f86d081884c7d",
+      "out": "load [token]"
+    },
+    {
+      "name": "path with one secret-looking segment is a token",
+      "in": "open /Game/Maps/k7mdeng2bpx/Level2/Arena_Night.umap",
+      "out": "open [token].umap"
+    },
+    {
+      "name": "digit-free dash secret is a token",
+      "in": "token xkcd-qwer-tyui-opas-dfgh-jklz-xcvb sent",
+      "out": "token [token] sent"
+    },
+    {
+      "name": "digit-free underscore secret is a token",
+      "in": "key correct_horse_battery_staple_lamp_river ok",
+      "out": "key [token] ok"
+    },
+    {
+      "name": "quoted digit-free secret is a token",
+      "in": "api key 'correct_horse_battery_staple_lamp_river'",
+      "out": "api key '[token]'"
+    },
+    {
+      "name": "name with no call or member context is a token",
+      "in": "signal _on_inventory_slot_gui_input_received failed",
+      "out": "signal [token] failed"
+    },
+    {
+      "name": "method after a dot stays",
+      "in": "at Player.handle_inventory_slot_gui_input_received()",
+      "out": "at Player.handle_inventory_slot_gui_input_received()"
+    },
+    {
+      "name": "cpp member after a scope stays",
+      "in": "at Inventory::on_inventory_slot_gui_input_received",
+      "out": "at Inventory::on_inventory_slot_gui_input_received"
     }
   ]
 }

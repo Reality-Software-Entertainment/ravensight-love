@@ -23,6 +23,8 @@ local VECTORS = {
   { 'run 0123456789abcdef0123456789abcdef and OnPointerClickHandlerImplementationXYZ', 'run [token] and [token]' },
   { 'at Menu.OnPointerClick_HandlerImplementation_ForTheMenu', 'at Menu.OnPointerClick_HandlerImplementation_ForTheMenu' },
   { 'at OnPointerClick_HandlerImplementation_ForTheMenu alone', 'at [token] alone' },
+  { 'at Menu.OnPointerClickHandlerImplementationForTheMenu()', 'at Menu.OnPointerClickHandlerImplementationForTheMenu()' },
+  { 'POST api.example.com/v1/leaderboards/weekly/global 500', 'POST api.example.com/v1/leaderboards/weekly/global 500' },
   { 'load /v1/files/abc123def456ghi789/report_final', 'load [token]' },
   { 'dir ab12cd/ef34gh/ij56kl/mn78op/qr90st/uv12wx', 'dir [token]' },
   { 'at /Game/Maps/Level2/Sublevels/Arena_Night_Variant_Two', 'at /Game/Maps/Level2/Sublevels/Arena_Night_Variant_Two' },

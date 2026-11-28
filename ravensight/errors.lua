@@ -115,16 +115,13 @@ local function camelWord(p)
   return true
 end
 
-local function pathPart(p)
-  return lowerWord(p) or camelWord(p) or (#p >= 1 and #p <= 6 and p:match('^[%u%d]+$') ~= nil)
-end
-
--- A word part: lowercase, CamelCase or an acronym, under 32 characters.
--- Outside an acronym its digits are one run of at most 4 at its end (slot2,
--- Level2, 2026), so abc123def456 is not a word (contract 7).
+-- A word part (contract 7): an acronym of 1 to 6 capitals or digits, or
+-- lowercase under 32 characters, or CamelCase of any length. Outside an
+-- acronym its digits are one run of at most 4 at its end (slot2, Level2),
+-- so abc123def456 is not a word.
 local function isWordPart(p)
-  if #p >= 32 or not pathPart(p) then return false end
-  if #p <= 6 and p:match('^[%u%d]+$') then return true end
+  if #p >= 1 and #p <= 6 and p:match('^[%u%d]+$') then return true end
+  if not ((lowerWord(p) and #p < 32) or camelWord(p)) then return false end
   local digits = p:match('^%D*(%d*)$')
   return digits ~= nil and #digits <= 4
 end
@@ -137,19 +134,15 @@ local function isWords(p)
   return true
 end
 
--- A path piece: empty, or under 32 characters and made of words, so
--- BP_Player_Controller_2026 is one.
-local function pathPiece(p)
-  return p == '' or (#p < 32 and isWords(p))
-end
-
 -- A run with a / is a path only with its shape AND evidence: it starts with
--- / (absolute, res://, C:/, /Game/) or a file extension follows it.
-local function isPath(run, after)
+-- / (absolute, res://, C:/, /Game/), comes right after . (a host or file
+-- name), or is followed by . and a letter, digit or [ (an extension, or a
+-- run already scrubbed, so a second scrub changes nothing).
+local function isPath(run, before, after)
   if not run:find('/', 1, true) then return false end
-  if run:sub(1, 1) ~= '/' and not after:match('^%.%w') then return false end
+  if run:sub(1, 1) ~= '/' and before:sub(-1) ~= '.' and not after:match('^%.[%w%[]') then return false end
   for piece in (run .. '/'):gmatch('([^/]*)/') do
-    if not pathPiece(piece) then return false end
+    if not isWords(piece) then return false end
   end
   return true
 end
@@ -162,7 +155,7 @@ local function keepRun(run, before, after)
     local code = after:sub(1, 1) == '(' or after == ' (' or before:sub(-1) == '.' or before == '::'
     return code and isWords(run)
   end
-  return isPath(run, after)
+  return isPath(run, before, after)
 end
 
 local function scrubLongRuns(text)

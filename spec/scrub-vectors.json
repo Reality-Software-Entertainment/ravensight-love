@@ -158,7 +158,7 @@
       "out": "token [token] end"
     },
     {
-      "name": "camel case name of 32 or more is a token",
+      "name": "long camel case name with no call or member context is a token",
       "in": "at SomeVeryLongCamelCaseClassNameWithoutDigits.Run",
       "out": "at [token].Run"
     },
@@ -236,6 +236,26 @@
       "name": "cpp member after a scope stays",
       "in": "at Inventory::on_inventory_slot_gui_input_received",
       "out": "at Inventory::on_inventory_slot_gui_input_received"
+    },
+    {
+      "name": "request message path stays",
+      "in": "POST api.example.com/v1/leaderboards/weekly/global 500",
+      "out": "POST api.example.com/v1/leaderboards/weekly/global 500"
+    },
+    {
+      "name": "path next to a scrubbed run stays the same on a second scrub",
+      "in": "dir addons/inventory/ui/slots/controller.wJalrXUtnFEMIKMDENGbPxRfiCYEXAMPLEKEY end",
+      "out": "dir addons/inventory/ui/slots/controller.[token] end"
+    },
+    {
+      "name": "long class name in a frame path stays",
+      "in": "at Assets/Scripts/SomeVeryLongCamelCaseClassNameWithoutDigits.cs:12",
+      "out": "at Assets/Scripts/SomeVeryLongCamelCaseClassNameWithoutDigits.cs:12"
+    },
+    {
+      "name": "absolute path with a blob piece is a token",
+      "in": "at /ab12cd/ef34gh/ij56kl/mn78op/qr90st",
+      "out": "at [token]"
     }
   ]
 }

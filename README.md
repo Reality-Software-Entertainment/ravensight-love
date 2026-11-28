@@ -469,12 +469,12 @@ and `rs_stack` (the Lua traceback, at most 2,000). Before queueing, both are
 scrubbed: emails become `[email]`; bearer tokens, JWT-shaped strings, `gt_`
 keys become `[token]`; a run of 32 or more letters, digits, `+`, `/`, `=`,
 `_` or `-` becomes `[token]` unless it is a code name or a file path. A word
-is lowercase, CamelCase or a short acronym under 32 characters, with any
+is a short acronym, lowercase under 32 characters or CamelCase, with any
 digits only as one run of at most 4 at its end (`slot2`, `Level2`). A code
 name has no digit and no `/`, is made of words, and is followed by `(` or
 sits right after `.` or `::`; a long name anywhere else becomes `[token]`. A
-file path is made of words, and starts with `/` or has a file extension
-after it. Paths keep their files while secrets, with or without digits or
+file path is made of words, and starts with `/`, comes right after a `.`
+(a host or file name) or has a file extension after it. Paths keep their files while secrets, with or without digits or
 slashes, do not; IP addresses become `[ip]`; `/Users/<name>`, `/home/<name>`,
 `C:\Users\<name>` and `C:\Documents and Settings\<name>` become `~`, the
 whole name, spaces included; a URL loses its query and fragment.

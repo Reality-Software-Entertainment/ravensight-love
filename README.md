@@ -474,7 +474,8 @@ digits only as one run of at most 4 at its end (`slot2`, `Level2`). A code
 name has no digit and no `/`, is made of words, and is followed by `(` or
 sits right after `.` or `::`; a long name anywhere else becomes `[token]`. A
 file path is made of words, and starts with `/`, comes right after a `.`
-(a host or file name) or has a file extension after it. Paths keep their files while secrets, with or without digits or
+(a host or file name) or has a short file extension (a dot and 1 to 6
+letters or digits) after it. Paths keep their files while secrets, with or without digits or
 slashes, do not; IP addresses become `[ip]`; `/Users/<name>`, `/home/<name>`,
 `C:\Users\<name>` and `C:\Documents and Settings\<name>` become `~`, the
 whole name, spaces included; a URL loses its query and fragment.

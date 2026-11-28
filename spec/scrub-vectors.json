@@ -243,9 +243,9 @@
       "out": "POST api.example.com/v1/leaderboards/weekly/global 500"
     },
     {
-      "name": "path next to a scrubbed run stays the same on a second scrub",
+      "name": "path before a long run is a token, the same on a second scrub",
       "in": "dir addons/inventory/ui/slots/controller.wJalrXUtnFEMIKMDENGbPxRfiCYEXAMPLEKEY end",
-      "out": "dir addons/inventory/ui/slots/controller.[token] end"
+      "out": "dir [token].[token] end"
     },
     {
       "name": "long class name in a frame path stays",
@@ -256,6 +256,21 @@
       "name": "absolute path with a blob piece is a token",
       "in": "at /ab12cd/ef34gh/ij56kl/mn78op/qr90st",
       "out": "at [token]"
+    },
+    {
+      "name": "path-shaped run with a long dotted suffix is a token",
+      "in": "load addons/inventory/ui/slots/controller.a1b2c3d4e5 now",
+      "out": "load [token].a1b2c3d4e5 now"
+    },
+    {
+      "name": "relative path with a short extension stays",
+      "in": "open Content/Maps/Arena/Sublevels/Level2.umap now",
+      "out": "open Content/Maps/Arena/Sublevels/Level2.umap now"
+    },
+    {
+      "name": "path before a short extension and a long run stays the same on a second scrub",
+      "in": "at addons/inventory/ui/slots/controller.gd_wJalrXUtnFEMIKMDENGbPxRfiCYEXAMPLEKEY",
+      "out": "at addons/inventory/ui/slots/controller.[token]"
     }
   ]
 }

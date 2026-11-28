@@ -134,13 +134,22 @@ local function isWords(p)
   return true
 end
 
+-- A file extension after a path: a dot and 1 to 6 letters or digits that
+-- end there (no letter or digit after them), or a dot and [ (a run already
+-- scrubbed, so a second scrub changes nothing).
+local function isExtension(after)
+  if after:sub(1, 1) ~= '.' then return false end
+  if after:sub(2, 2) == '[' then return true end
+  local ext = after:match('^%.(%w+)')
+  return ext ~= nil and #ext <= 6
+end
+
 -- A run with a / is a path only with its shape AND evidence: it starts with
 -- / (absolute, res://, C:/, /Game/), comes right after . (a host or file
--- name), or is followed by . and a letter, digit or [ (an extension, or a
--- run already scrubbed, so a second scrub changes nothing).
+-- name), or is followed by a file extension.
 local function isPath(run, before, after)
   if not run:find('/', 1, true) then return false end
-  if run:sub(1, 1) ~= '/' and before:sub(-1) ~= '.' and not after:match('^%.[%w%[]') then return false end
+  if run:sub(1, 1) ~= '/' and before:sub(-1) ~= '.' and not isExtension(after) then return false end
   for piece in (run .. '/'):gmatch('([^/]*)/') do
     if not isWords(piece) then return false end
   end
@@ -152,7 +161,7 @@ end
 -- by ( or " (", or right after . or ::. So a digit-free secret is caught.
 local function keepRun(run, before, after)
   if not run:find('[%d/]') then
-    local code = after:sub(1, 1) == '(' or after == ' (' or before:sub(-1) == '.' or before == '::'
+    local code = after:sub(1, 1) == '(' or after:sub(1, 2) == ' (' or before:sub(-1) == '.' or before == '::'
     return code and isWords(run)
   end
   return isPath(run, before, after)
@@ -162,7 +171,7 @@ local function scrubLongRuns(text)
   return (text:gsub('()([%w%+/=_%-]+)', function(at, run)
     if #run < 32 then return run end
     local before = text:sub(math.max(1, at - 2), at - 1)
-    if keepRun(run, before, text:sub(at + #run, at + #run + 1)) then return run end
+    if keepRun(run, before, text:sub(at + #run, at + #run + 7)) then return run end
     return '[token]'
   end))
 end

@@ -140,6 +140,38 @@ local function isWords(p)
   return true
 end
 
+-- A path piece: every _ or - part is a word part and none is empty
+-- (no doubled, leading or trailing separator), as in version 6.
+local function isPathWords(p)
+  for part in (p .. '_'):gmatch('([^_%-]*)[_%-]') do
+    if part == '' or not isWordPart(part) then return false end
+  end
+  return true
+end
+
+-- True when the UTF-8 code point at byte i of s is a combining mark in
+-- U+0300-036F, U+1AB0-1AFF, U+1DC0-1DFF, U+20D0-20FF or U+FE20-FE2F.
+local function isCombiningMark(s, i)
+  local b1, b2, b3 = s:byte(i, i + 2)
+  if not b1 then return false end
+  local cp
+  if b1 >= 0xC0 and b1 < 0xE0 and b2 then
+    cp = (b1 - 0xC0) * 64 + (b2 - 0x80)
+  elseif b1 >= 0xE0 and b1 < 0xF0 and b2 and b3 then
+    cp = (b1 - 0xE0) * 4096 + (b2 - 0x80) * 64 + (b3 - 0x80)
+  else
+    return false
+  end
+  return (cp >= 0x0300 and cp <= 0x036F) or (cp >= 0x1AB0 and cp <= 0x1AFF) or
+    (cp >= 0x1DC0 and cp <= 0x1DFF) or (cp >= 0x20D0 and cp <= 0x20FF) or (cp >= 0xFE20 and cp <= 0xFE2F)
+end
+
+-- A call: a ( at byte i of after with no combining mark right after it, so
+-- the device never keeps a name the server would scrub.
+local function callAt(after, i)
+  return after:sub(i, i) == '(' and not isCombiningMark(after, i + 1)
+end
+
 -- A real extension: a dot, 1 to 6 letters or digits, then the end or a
 -- character that cannot continue a run, so .a1b2c3d4e5 and .gd_<secret>
 -- are not extensions.
@@ -153,7 +185,7 @@ end
 -- by ( or " (", or right after . or ::. Quotes are not enough.
 local function isName(run, before, after)
   if run:find('[%d/]') then return false end
-  local code = after:sub(1, 1) == '(' or after:sub(1, 2) == ' (' or before:sub(-1) == '.' or before == '::'
+  local code = callAt(after, 1) or (after:sub(1, 1) == ' ' and callAt(after, 2)) or before:sub(-1) == '.' or before == '::'
   return code and isWords(run)
 end
 
@@ -164,7 +196,7 @@ local function isPath(run, after)
   if not run:find('/', 1, true) then return false end
   if run:sub(1, 1) ~= '/' and not isExtension(after) then return false end
   for piece in (run .. '/'):gmatch('([^/]*)/') do
-    if piece ~= '' and (#piece >= 32 or not isWords(piece)) then return false end
+    if piece ~= '' and (#piece >= 32 or not isPathWords(piece)) then return false end
   end
   return true
 end
@@ -190,8 +222,9 @@ function Errors.scrub(text)
   -- A home folder is the whole segment up to the next slash, quote, <, >,
   -- ':' or end of line, spaces included (contract 5): a name can be Jo Ann.
   local name = '[^\\/\'"<>:\r\n]+'
-  text = text:gsub('%f[%w_]%a:[\\/]' .. ci('users') .. '[\\/]' .. name, '~')
-  text = text:gsub('%f[%w_]%a:[\\/]' .. ci('documents and settings') .. '[\\/]' .. name, '~')
+  -- No word boundary before the drive letter: 1C:\Users\ann is a home too.
+  text = text:gsub('%a:[\\/]' .. ci('users') .. '[\\/]' .. name, '~')
+  text = text:gsub('%a:[\\/]' .. ci('documents and settings') .. '[\\/]' .. name, '~')
   text = text:gsub('/Users/' .. name, '~')
   text = text:gsub('/home/' .. name, '~')
   text = text:gsub('%f[%w_]%d+%.%d+%.%d+%.%d+%f[^%w_]', ipv4)

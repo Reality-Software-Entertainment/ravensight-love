@@ -19,8 +19,14 @@ local VECTORS = {
   { 'C:\\Users\\Bob\\AppData\\x.lua and c:/users/bob/y', '~\\AppData\\x.lua and ~/y' },
   { 'from 192.168.0.1 and 1234.1.1.1 and 10.0.0.256', 'from [ip] and 1234.1.1.1 and [ip]' },
   { 'v6 2001:0db8:85a3:0000:0000:8a2e:0370:7334 and ::1 and fe80::1ff:fe23:4567:890a and Foo::bar and 12:30:45', 'v6 [ip] and [ip] and [ip] and Foo::bar and 12:30:45' },
-  { 'run 0123456789abcdef0123456789abcdef and OnPointerClickHandlerImplementationXYZ', 'run [token] and OnPointerClickHandlerImplementationXYZ' },
-  { 'path a/b/c/d/e/f/g/h/i/j/k/l/m/n/o/p/q1 and aaaaaaaaaaaaaaaaaaaaaa1/b', 'path a/b/c/d/e/f/g/h/i/j/k/l/m/n/o/p/q1 and aaaaaaaaaaaaaaaaaaaaaa1/b' },
+  -- Contract 7: one name part of 32 or more characters is a token; parts under 32 stay.
+  { 'run 0123456789abcdef0123456789abcdef and OnPointerClickHandlerImplementationXYZ', 'run [token] and [token]' },
+  { 'at OnPointerClick_HandlerImplementation_ForTheMenu', 'at OnPointerClick_HandlerImplementation_ForTheMenu' },
+  { 'dir ab12cd/ef34gh/ij56kl/mn78op/qr90st/uv12wx', 'dir [token]' },
+  { 'at /Game/Maps/Level2/Sublevels/Arena_Night_Variant_Two', 'at /Game/Maps/Level2/Sublevels/Arena_Night_Variant_Two' },
+  -- Contract 7: a slashed run needs a leading / or an extension to be a path.
+  { 'path a/b/c/d/e/f/g/h/i/j/k/l/m/n/o/p/q1 and aaaaaaaaaaaaaaaaaaaaaa1/b', 'path [token] and aaaaaaaaaaaaaaaaaaaaaa1/b' },
+  { 'path /a/b/c/d/e/f/g/h/i/j/k/l/m/n/o/p/q1 and a/b/c/d/e/f/g/h/i/j/k/l/m/n/o/p/q1.lua', 'path /a/b/c/d/e/f/g/h/i/j/k/l/m/n/o/p/q1 and a/b/c/d/e/f/g/h/i/j/k/l/m/n/o/p/q1.lua' },
   { 'padded QUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVo1234== x', 'padded [token] x' },
   { '[love "boot.lua"]:345: in function <[love "boot.lua"]:341>', '[love "boot.lua"]:345: in function <[love "boot.lua"]:341>' },
   { 'ftp://host/path#x mailto:x@y.zz', 'ftp://host/path mailto:[email]' },
@@ -58,6 +64,7 @@ return {
     local f = assert(io.open('spec/scrub-vectors.json', 'r'))
     local fixture = json.decode(f:read('*a'))
     f:close()
+    eq(fixture.version, 7, 'built to scrub contract version 7')
     assert(#fixture.cases > 0)
     for _, case in ipairs(fixture.cases) do
       eq(Errors.scrub(case['in']), case.out, case.name)
@@ -99,7 +106,7 @@ return {
   end },
   { 'a capture has the contract keys, scrubbed and cut, and never rs_fp', function()
     local e = Errors.new({ now = clock().now })
-    local data = capture(e, 'main.lua:1: mail a@b.co ' .. string.rep('x', 300), { stack = '/Users/ann/main.lua:1: in main', severity = 'error', errorType = string.rep('T', 150) })
+    local data = capture(e, 'main.lua:1: mail a@b.co ' .. string.rep('x ', 150), { stack = '/Users/ann/main.lua:1: in main', severity = 'error', errorType = string.rep('T', 150) })
     eq(data.rs_kind, 'error'); eq(data.rs_severity, 'error'); eq(data.rs_source, 'crash')
     eq(#data.rs_message, 200); assert(data.rs_message:find('[email]', 1, true))
     eq(data.rs_stack, '~/main.lua:1: in main')
@@ -152,7 +159,7 @@ return {
     local e = Errors.new({ now = c.now })
     for i = 1, 25 do
       c.t = i / 10
-      e:record('info', 'line ' .. i .. ' from 10.0.0.1 ' .. string.rep('y', i == 25 and 200 or 0))
+      e:record('info', 'line ' .. i .. ' from 10.0.0.1 ' .. string.rep('y ', i == 25 and 100 or 0))
     end
     local trail = e:trail()
     local lines = {}
@@ -184,7 +191,7 @@ return {
   end },
   { 'the trail is cut to 1,500 characters by dropping the oldest lines', function()
     local e = Errors.new({ now = clock().now })
-    for _ = 1, 20 do e:record('info', string.rep('w', 200)) end
+    for _ = 1, 20 do e:record('info', string.rep('w ', 100)) end
     local trail = e:trail()
     assert(#trail <= 1500, #trail)
     eq(select(2, trail:gsub('\n', '')) + 1, 12)

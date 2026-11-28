@@ -467,10 +467,12 @@ so a printed line is never captured as an error by itself.
 `rs_severity = "critical"`, `rs_message` (the error, at most 200 characters)
 and `rs_stack` (the Lua traceback, at most 2,000). Before queueing, both are
 scrubbed: emails become `[email]`; bearer tokens, JWT-shaped strings, `gt_`
-keys and runs of 32 or more letters, digits, `+`, `/`, `=`, `_` or `-` with
-a digit become `[token]`, unless the run is a file path whose every piece is
-an ordinary path word, so paths keep their files and secrets with slashes do
-not; IP addresses become `[ip]`; `/Users/<name>`, `/home/<name>`,
+keys become `[token]`; a run of 32 or more letters, digits, `+`, `/`, `=`,
+`_` or `-` becomes `[token]` unless it is a name (no digit and no `/`, each
+part between `_` or `-` an ordinary word under 32 characters) or a file path
+(every piece an ordinary path word, and the run starts with `/` or a file
+extension follows it), so paths keep their files while secrets, with or
+without digits or slashes, do not; IP addresses become `[ip]`; `/Users/<name>`, `/home/<name>`,
 `C:\Users\<name>` and `C:\Documents and Settings\<name>` become `~`, the
 whole name, spaces included; a URL loses its query and fragment.
 

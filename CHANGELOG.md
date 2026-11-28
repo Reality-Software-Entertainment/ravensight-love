@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.8.1 - 2026-11-28
+
+Scrub contract version 7, on the crash message, stack and trail before they
+are queued. No API change for games.
+
+### Fixed
+
+- A run of 32 or more letters, digits and `+ / = _ -` is now `[token]` unless it is a name or a path. A name has no digit and no `/`, and each part between `_` or `-` is lowercase, CamelCase or a short acronym under 32 characters, so a digit-free secret (mixed case, or base64 with `+` or `=`) is caught. A path must also start with `/` or be followed by a file extension, so a secret shaped like `ab12cd/ef34gh/...` is caught. The cost: a single name part of 32 or more characters and a relative folder with no extension become `[token]`.
+- Error severity already matches the Godot SDK: a crash is `critical`, and `print` lines go to the trail only, never as captures. Nothing changes there.
+
 ## 0.8.0 - 2026-11-21
 
 Needs a Ravensight server with `POST /identify` and `identify.salt` on the

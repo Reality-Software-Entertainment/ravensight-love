@@ -119,30 +119,45 @@ local function pathPart(p)
   return lowerWord(p) or camelWord(p) or (#p >= 1 and #p <= 6 and p:match('^[%u%d]+$') ~= nil)
 end
 
--- A path word: one or more parts joined by _ or -, each part lowercase,
--- CamelCase or an acronym, so BP_Player_Controller_2026 is a word.
-local function pathPiece(p)
-  if p == '' then return true end
-  if #p >= 32 then return false end
+-- Made of words: split on _ or -, every part is empty or a word part
+-- (lowercase, CamelCase or an acronym) under 32 characters.
+local function isWords(p)
   for part in (p .. '_'):gmatch('([^_%-]*)[_%-]') do
-    if part == '' or not pathPart(part) then return false end
+    if part ~= '' and (#part >= 32 or not pathPart(part)) then return false end
   end
   return true
 end
 
--- A run with a / is kept only when every piece is a path word, so a file
--- path survives and a secret with slashes in it does not.
-local function isPath(run)
+-- A path piece: empty, or under 32 characters and made of words, so
+-- BP_Player_Controller_2026 is one.
+local function pathPiece(p)
+  return p == '' or (#p < 32 and isWords(p))
+end
+
+-- A run with a / is a path only with its shape AND evidence: it starts with
+-- / (absolute, res://, C:/, /Game/) or a file extension follows it.
+local function isPath(run, after)
   if not run:find('/', 1, true) then return false end
+  if run:sub(1, 1) ~= '/' and not after:match('^%.%w') then return false end
   for piece in (run .. '/'):gmatch('([^/]*)/') do
     if not pathPiece(piece) then return false end
   end
   return true
 end
 
-local function tokenRun(run)
-  if #run < 32 or not run:find('%d') or isPath(run) then return run end
-  return '[token]'
+-- Contract 7: a long run is a token unless it is a name (no digit, no /,
+-- made of words) or a path, so a digit-free secret is caught too.
+local function keepRun(run, after)
+  if not run:find('[%d/]') then return isWords(run) end
+  return isPath(run, after)
+end
+
+local function scrubLongRuns(text)
+  return (text:gsub('()([%w%+/=_%-]+)', function(at, run)
+    if #run < 32 then return run end
+    if keepRun(run, text:sub(at + #run, at + #run + 1)) then return run end
+    return '[token]'
+  end))
 end
 
 --- The contract's scrub. Pure and idempotent; non-strings pass through.
@@ -162,7 +177,7 @@ function Errors.scrub(text)
   text = text:gsub('/home/' .. name, '~')
   text = text:gsub('%f[%w_]%d+%.%d+%.%d+%.%d+%f[^%w_]', ipv4)
   text = text:gsub('%f[%w_:][%x:]*:[%x:]*%f[^%w_:]', ipv6)
-  text = text:gsub('[%w%+/=_%-]+', tokenRun)
+  text = scrubLongRuns(text)
   return text
 end
 

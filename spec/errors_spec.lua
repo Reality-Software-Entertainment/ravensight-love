@@ -84,6 +84,7 @@ return {
     local fixture = json.decode(f:read('*a'))
     f:close()
     eq(fixture.version, 7, 'built to scrub contract version 7')
+    assert(#fixture.cases >= 70, 'the full version 7 set')
     assert(#fixture.cases > 0)
     for _, case in ipairs(fixture.cases) do
       eq(Errors.scrub(case['in']), case.out, case.name)

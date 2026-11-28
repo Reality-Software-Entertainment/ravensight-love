@@ -64,7 +64,8 @@ local function ci(word)
 end
 
 local function url(scheme, rest)
-  local userinfo = rest:match('^[^/?#@]*@')
+  -- The userinfo runs to the LAST @ before the path (user:pa@ss@host).
+  local userinfo = rest:match('^[^/?#]*@')
   if userinfo then rest = rest:sub(#userinfo + 1) end
   return scheme .. rest:match('^[^?#]*')
 end
@@ -221,7 +222,8 @@ function Errors.scrub(text)
   text = text:gsub('[%w%._%%%+%-]+@[%w%.%-]+%.%a%a+', '[email]')
   -- A home folder is the whole segment up to the next slash, quote, <, >,
   -- ':' or end of line, spaces included (contract 5): a name can be Jo Ann.
-  local name = '[^\\/\'"<>:\r\n]+'
+  -- The name may be empty (C:\Users\/...), as on the server.
+  local name = '[^\\/\'"<>:\r\n]*'
   -- No word boundary before the drive letter: 1C:\Users\ann is a home too.
   text = text:gsub('%a:[\\/]' .. ci('users') .. '[\\/]' .. name, '~')
   text = text:gsub('%a:[\\/]' .. ci('documents and settings') .. '[\\/]' .. name, '~')

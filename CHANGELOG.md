@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.9.0 - 2026-11-29
+
+Needs a Ravensight server that answers `positionSampling` on the settings
+and session answers; until then nothing is sampled.
+
+### Added
+
+- `ravensight.samplePositions(getter)`, `stopSamplingPositions()` and `isSamplingPositions()` for Level heatmaps. The SDK reads `positionSampling.intervalSeconds` from the settings and session answers (2, 5, 10, 30 or 60; absent, 0, 1 or anything else is off) and, once per interval from `ravensight.update`, calls the getter and queues one `rs_position` event with `rs_kind` `position`, `rs_x`, `rs_y` and `level` through `track`. The getter returns `x, y, level` or `{ x = , y = , level = }`, or `nil` for no sample. At most 3,600 samples a session, reset when a new session opens. Nothing without a key or consent, while tracking is off, or while the window is minimised. A getter that raises an error or returns a bad shape sends nothing and warns once. A changed interval restarts the timer, 0 stops it, and the quit stops sampling. Desktop only: a love.js build returns `false, "not_on_web"`.
+
 ## 0.8.1 - 2026-11-28
 
 Scrub contract version 7, on the crash message, stack and trail before they

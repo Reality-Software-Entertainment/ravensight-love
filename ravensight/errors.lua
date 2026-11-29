@@ -23,14 +23,15 @@
 --   4. /Users/<name>, /home/<name>, C:\Users\<name> and
 --      C:\Documents and Settings\<name> become ~ (the whole name)
 --   5. IPv4 and IPv6 addresses become [ip], short forms included (::1,
---      fe80::1, ::ffff:1.2.3.4)
+--      fe80::1; ::ffff:1.2.3.4 after the long runs)
 --   6. a run of 32 or more characters from [A-Za-z0-9+/=_-] becomes
 --      [token] unless it is a name in a call or member place, or a path
 --      with evidence (a leading / or a real file extension) whose pieces
 --      are words
 --   7. last, the userinfo and then the query and fragment after every ://,
 --      where the scheme is the whole word before :// (ASCII letters,
---      digits, _ + . - and every character outside ASCII), possibly empty,
+--      digits, _ + . - and every character outside ASCII but white space),
+--      possibly empty,
 --      so these passes only ever remove more
 --
 -- Every other boundary is ASCII, as on the server. White space is the
@@ -107,14 +108,18 @@ local function boundaryBefore(s, i) return not isWord(byte(s, i - 1)) end
 --- right: matcher returns the end of a match (exclusive) and its
 --- replacement, or nil. Scanning resumes after a match, as a global
 --- replace does.
+--- A matcher that finds nothing may return nil, nil and a later position
+--- where the scan goes on, when no start before it can match.
 local function replaceAll(s, matcher)
   local out, i, n, last = {}, 1, #s, 1
   while i <= n do
-    local stop, replacement = matcher(s, i)
+    local stop, replacement, skip = matcher(s, i)
     if stop then
       out[#out + 1] = sub(s, last, i - 1)
       out[#out + 1] = replacement
       i, last = stop, stop
+    elseif skip and skip > i then
+      i = skip
     else
       i = i + 1
     end
@@ -175,17 +180,38 @@ end
 -- 7. The last URL passes (contract version 8), after the long runs, so they
 -- only ever remove more than version 7 did. The scheme word is the whole run
 -- of word characters before ://, from a word boundary, and may be empty;
--- word characters here are ASCII letters and digits, _ + . - and every byte
--- of a character outside ASCII.
+-- word characters here are ASCII letters and digits, _ + . - and every
+-- character outside ASCII that is not white space (the server's \s set).
 --   (?<![A-Za-z0-9_+.\-\u0080-\uFFFF])([A-Za-z0-9_+.\-\u0080-\uFFFF]*:\/\/)[^\s/?#'"<>]*@
 --   (?<![A-Za-z0-9_+.\-\u0080-\uFFFF])([A-Za-z0-9_+.\-\u0080-\uFFFF]*:\/\/)([^\s?#'"<>]*)(?:[?#][^\s'"<>]*)?
-local function isUrlWord(b) return b ~= nil and (isWord(b) or b == 43 or b == 46 or b == 45 or b >= 0x80) end
+local function isAsciiUrlWord(b) return isWord(b) or b == 43 or b == 46 or b == 45 end
+local function isContinuation(b) return b ~= nil and b >= 0x80 and b < 0xC0 end
+
+--- True when the character ending at byte i-1 is a scheme word character.
+local function urlWordBefore(s, i)
+  local b = byte(s, i - 1)
+  if b == nil then return false end
+  if b < 0x80 then return isAsciiUrlWord(b) end
+  local k = i - 1
+  while k > 1 and k > i - 4 and isContinuation(byte(s, k)) do k = k - 1 end
+  return spaceAt(s, k) == 0
+end
 
 --- The position after `word://` when a scheme word starts at i, or nil.
+--- A start is never inside a character.
 local function schemeWordEnd(s, i)
-  if isUrlWord(byte(s, i - 1)) then return nil end
+  if isContinuation(byte(s, i)) or urlWordBefore(s, i) then return nil end
   local j = i
-  while isUrlWord(byte(s, j)) do j = j + 1 end
+  while true do
+    local b = byte(s, j)
+    if b == nil then break end
+    if b < 0x80 then
+      if not isAsciiUrlWord(b) then break end
+    elseif not isContinuation(b) and spaceAt(s, j) > 0 then
+      break
+    end
+    j = j + 1
+  end
   if sub(s, j, j + 2) ~= '://' then return nil end
   return j + 3
 end
@@ -224,16 +250,23 @@ local function bearerMatch(s, i)
 end
 
 -- \beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]*
+-- A run like -eyJ-eyJ-eyJ... gives this a start every 4 bytes, and every
+-- start in one [A-Za-z0-9_-] segment needs the same . segments after it, so
+-- when a start fails the rest of its segment is skipped (contract version 8,
+-- linear, the same output as version 7).
 local function isB64Url(b) return isWord(b) or b == 45 end
 local function jwtMatch(s, i)
   if sub(s, i, i + 2) ~= 'eyJ' or not boundaryBefore(s, i) then return nil end
   local j = i + 3
-  if not isB64Url(byte(s, j)) then return nil end
   while isB64Url(byte(s, j)) do j = j + 1 end
-  if byte(s, j) ~= 46 or not isB64Url(byte(s, j + 1)) then return nil end
+  local segmentEnd = j
+  j = i + 3
+  if not isB64Url(byte(s, j)) then return nil, nil, segmentEnd end
+  while isB64Url(byte(s, j)) do j = j + 1 end
+  if byte(s, j) ~= 46 or not isB64Url(byte(s, j + 1)) then return nil, nil, segmentEnd end
   j = j + 1
   while isB64Url(byte(s, j)) do j = j + 1 end
-  if byte(s, j) ~= 46 then return nil end
+  if byte(s, j) ~= 46 then return nil, nil, segmentEnd end
   j = j + 1
   while isB64Url(byte(s, j)) do j = j + 1 end
   return j, '[token]'
@@ -388,7 +421,7 @@ local function ipv6ShortMatch(s, i)
   return e, text
 end
 
--- 5a. IPv4-mapped IPv6 (contract version 8), after the other IPv6 rules:
+-- 6a. IPv4-mapped IPv6 (contract version 8), after the long runs:
 -- (?<![0-9A-Fa-f:])[0-9A-Fa-f:]*:\[ip\], replaced by [ip] when it holds ::.
 local function isHexOrColon(b) return isHex(b) or b == 58 end
 local function ipv6MappedMatch(s, i)
@@ -516,8 +549,8 @@ end
 
 local RULES = {
   urlMatch, bearerMatch, jwtMatch, gtKeyMatch, emailMatch, homeWindowsMatch,
-  homeUnixMatch, ipv4Match, ipv6FullMatch, ipv6ShortMatch, ipv6MappedMatch,
-  longRunMatch, lastUserinfoMatch, lastQueryMatch,
+  homeUnixMatch, ipv4Match, ipv6FullMatch, ipv6ShortMatch, longRunMatch,
+  ipv6MappedMatch, lastUserinfoMatch, lastQueryMatch,
 }
 
 --- The contract's scrub. Pure and idempotent; non-strings pass through.
@@ -526,6 +559,7 @@ function Errors.scrub(value)
   for _, rule in ipairs(RULES) do value = replaceAll(value, rule) end
   return value
 end
+
 
 
 

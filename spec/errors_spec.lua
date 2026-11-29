@@ -98,8 +98,8 @@ local TESTS = {
   end },
   { 'the shared contract vectors (spec/scrub-vectors.json) are version 8, the full set', function()
     eq(FIXTURE.version, 8, 'built to scrub contract version 8')
-    eq(#FIXTURE.cases, 128, 'the version 8 set')
-    eq(#FIXTURE.timing.cases, 50, 'the version 8 timing set')
+    eq(#FIXTURE.cases, 132, 'the version 8 set')
+    eq(#FIXTURE.timing.cases, 51, 'the version 8 timing set')
   end },
   { 'input is cut to 4 times the limit before the scrub, so 200,000 characters scrub fast', function()
     local big = string.rep('ab:cd 1.2.3.4 x@y.co ', 10000) -- over 200,000 characters

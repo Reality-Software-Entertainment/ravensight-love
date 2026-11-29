@@ -903,8 +903,11 @@ a server cancellation or request a refund. Text limits are checked in UTF-8
 bytes, which is conservative for non-ASCII text.
 
 Reports use bounded native libcurl or WinHTTP transfers in the existing worker;
-API tokens are never attached to the separate signed storage upload. Redirects are
-refused, each response is capped at 64 KiB, and signed form fields precede the
+API tokens are never attached to the separate signed storage upload. The upload
+goes only to Ravensight's own file host (or today's storage host until the switch),
+over https with no user info, port or fragment; any other address is refused before
+anything is sent, with `invalid_upload`. Redirects are refused (a redirect answer is
+`upload_failed` and is never followed), each response is capped at 64 KiB, and signed form fields precede the
 binary file. Platforms lacking those transports fail closed. The legacy HTTPS
 module and shell-curl fallback remain available for analytics but are not used for
 screenshots. In love.js use the JavaScript SDK's report API on the hosting page;

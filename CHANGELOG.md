@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Screenshot uploads only go to Ravensight's own file host (or today's storage host until the switch), and are refused before sending otherwise, with `invalid_upload`. Uploads never follow a redirect: a redirect answer is `upload_failed`. This replaces the 0.7.2 check, which took any https host. No API change for games.
+
 ## 0.8.1 - 2026-11-28
 
 Scrub contract version 7, on the crash message, stack and trail before they

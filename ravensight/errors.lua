@@ -19,7 +19,8 @@
 --   1. a URL loses its query, its fragment and any user:password@ (up to
 --      the last @), with version 7's scheme rule
 --   2. Bearer tokens, JWT-shaped strings and gt_ keys become [token]
---   3. an email address becomes [email]
+--   3. an email address becomes [email], and so does each address glued
+--      right after it
 --   4. /Users/<name>, /home/<name>, C:\Users\<name> and
 --      C:\Documents and Settings\<name> become ~ (the whole name)
 --   5. IPv4 and IPv6 addresses become [ip], short forms included (::1,
@@ -283,11 +284,12 @@ end
 -- 3. (?<![A-Za-z0-9._%+-])[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}
 local function isLocalChar(b) return isAlnum(b) or b == 46 or b == 95 or b == 37 or b == 43 or b == 45 end
 local function isDomainChar(b) return isAlnum(b) or b == 46 or b == 45 end
-local function emailMatch(s, i)
-  if not isLocalChar(byte(s, i)) or isLocalChar(byte(s, i - 1)) then return nil end
+--- The end of [A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,} anchored at i,
+--- or nil.
+local function emailAt(s, i)
   local at = i
   while isLocalChar(byte(s, at)) do at = at + 1 end
-  if byte(s, at) ~= 64 then return nil end
+  if at == i or byte(s, at) ~= 64 then return nil end
   local d = at + 1
   while isDomainChar(byte(s, d)) do d = d + 1 end
   -- The rightmost dot with at least one domain character before it and
@@ -296,10 +298,28 @@ local function emailMatch(s, i)
     if byte(s, dot) == 46 and isAlpha(byte(s, dot + 1)) and isAlpha(byte(s, dot + 2)) then
       local e = dot + 1
       while e < d and isAlpha(byte(s, e)) do e = e + 1 end
-      return e, '[email]'
+      return e
     end
   end
   return nil
+end
+
+--- A match starts where a run of local-part characters starts. After it,
+--- another address may start right where it ended, glued on
+--- (a@b.com_c@d.com, a@b.com+c@d.com): each becomes its own [email]
+--- (contract version 8).
+local function emailMatch(s, i)
+  if not isLocalChar(byte(s, i)) or isLocalChar(byte(s, i - 1)) then return nil end
+  local e = emailAt(s, i)
+  if not e then return nil end
+  local out = { '[email]' }
+  while true do
+    local nextEnd = emailAt(s, e)
+    if not nextEnd then break end
+    out[#out + 1] = '[email]'
+    e = nextEnd
+  end
+  return e, table.concat(out)
 end
 
 -- 4. [A-Za-z]:[\\/](?:Users|Documents and Settings)[\\/][^/\\'"<>:\r\n]*   (case-insensitive)
@@ -559,6 +579,7 @@ function Errors.scrub(value)
   for _, rule in ipairs(RULES) do value = replaceAll(value, rule) end
   return value
 end
+
 
 
 

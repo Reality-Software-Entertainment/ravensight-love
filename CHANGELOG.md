@@ -7,6 +7,7 @@ are queued. No API change for games.
 
 ### Fixed
 
+- An email address glued to the end of one already scrubbed (`a@b.com_c@d.com`) becomes `[email]` too.
 - A web address loses its query and fragment even when it is joined to the word before it (`1.https://`, `-https://`, `9https://`, `x_https://`, a letter outside ASCII before it), and a web address inside another web address's path loses its `user:password@` too. These run as two last passes, after every other rule, so they only ever remove more.
 - A query or fragment runs through `(` and `)`, and white space everywhere is the server's set, including the no-break space and the ideographic space.
 - IPv6 short forms (`::1`, `[::1]:3000`, `fe80::1`) become `[ip]`, and so does an IPv4 address written as IPv6 (`::ffff:1.2.3.4`, `::1.2.3.4`), as one `[ip]`.

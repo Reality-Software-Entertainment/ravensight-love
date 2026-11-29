@@ -467,10 +467,16 @@ so a printed line is never captured as an error by itself.
 `rs_severity = "critical"`, `rs_message` (the error, at most 200 characters)
 and `rs_stack` (the Lua traceback, at most 2,000). Before queueing, both are
 scrubbed: emails become `[email]`; bearer tokens, JWT-shaped strings, `gt_`
-keys and runs of 32 or more letters, digits, `+`, `/`, `=`, `_` or `-` with
-a digit become `[token]`, unless the run is a file path whose every piece is
-an ordinary path word, so paths keep their files and secrets with slashes do
-not; IP addresses become `[ip]`; `/Users/<name>`, `/home/<name>`,
+keys become `[token]`; a run of 32 or more letters, digits, `+`, `/`, `=`,
+`_` or `-` becomes `[token]` unless it is a code name or a file path. A word
+is lowercase, CamelCase or a short acronym, always under 32 characters, with
+any digits only as one run of at most 4 at its end (`slot2`, `Level2`), and
+an all-caps part with a digit at most 3 characters (`UE5`). A code name has
+no digit and no `/`, is made of words, and is followed by `(` or sits right
+after `.` or `::`; a long name anywhere else becomes `[token]`. A file path
+is made of words, and starts with `/` or has a real file extension (a dot
+and 1 to 6 letters or digits that end there) after it. Paths keep their files while secrets, with or without digits or
+slashes, do not; IP addresses become `[ip]`; `/Users/<name>`, `/home/<name>`,
 `C:\Users\<name>` and `C:\Documents and Settings\<name>` become `~`, the
 whole name, spaces included; a URL loses its query and fragment.
 

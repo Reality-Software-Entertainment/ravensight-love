@@ -13,6 +13,9 @@ are queued. No API change for games.
 - IPv6 short forms (`::1`, `[::1]:3000`, `fe80::1`) become `[ip]`, and so does an IPv4 address written as IPv6 (`::ffff:1.2.3.4`, `::1.2.3.4`), as one `[ip]`.
 - `Bearer`, token-shaped strings, `gt_` keys and IP addresses right after a letter outside ASCII are still scrubbed.
 - Every rule is a single scan of the text: the server's timing cases (100,000 characters each) scrub in well under 3 seconds. Some inputs took minutes before.
+## Unreleased
+
+- Screenshot uploads only go to Ravensight's own file host (or today's storage host until the switch), and are refused before sending otherwise, with `invalid_upload`. Uploads never follow a redirect: a redirect answer is `upload_failed`. This replaces the 0.7.2 check, which took any https host. No API change for games.
 
 ## 0.8.1 - 2026-11-28
 

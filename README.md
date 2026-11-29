@@ -476,9 +476,12 @@ no digit and no `/`, is made of words, and is followed by `(` or sits right
 after `.` or `::`; a long name anywhere else becomes `[token]`. A file path
 is made of words, and starts with `/` or has a real file extension (a dot
 and 1 to 6 letters or digits that end there) after it. Paths keep their files while secrets, with or without digits or
-slashes, do not; IP addresses become `[ip]`; `/Users/<name>`, `/home/<name>`,
+slashes, do not; IP addresses become `[ip]`, short forms included (`::1`,
+`fe80::1`, `::ffff:1.2.3.4`); `/Users/<name>`, `/home/<name>`,
 `C:\Users\<name>` and `C:\Documents and Settings\<name>` become `~`, the
-whole name, spaces included; a URL loses its query and fragment.
+whole name, spaces included; a URL loses its query and fragment, even when it
+is joined to the word before it. The device checks its scrub against the
+server's own test cases, timing cases included.
 
 **It survives the crash.** The crash is written to the save folder (the same
 `ravensight_queue.json` used on quit) before your handler runs. While the

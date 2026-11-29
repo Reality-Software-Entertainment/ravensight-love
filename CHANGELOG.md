@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.8.2 - 2026-11-29
+
+Scrub contract version 8, on the crash message, stack and trail before they
+are queued. No API change for games.
+
+### Fixed
+
+- A web address loses its query and fragment even when it is joined to the word before it (`1.https://`, `-https://`, `9https://`, `x_https://`, a letter outside ASCII before it), and a web address inside another web address's path loses its `user:password@` too. These run as two last passes, after every other rule, so they only ever remove more.
+- A query or fragment runs through `(` and `)`, and white space everywhere is the server's set, including the no-break space and the ideographic space.
+- IPv6 short forms (`::1`, `[::1]:3000`, `fe80::1`) become `[ip]`, and so does an IPv4 address written as IPv6 (`::ffff:1.2.3.4`, `::1.2.3.4`), as one `[ip]`.
+- `Bearer`, token-shaped strings, `gt_` keys and IP addresses right after a letter outside ASCII are still scrubbed.
+- Every rule is a single scan of the text: the server's timing cases (100,000 characters each) scrub in well under 3 seconds. Some inputs took minutes before.
+
 ## 0.8.1 - 2026-11-28
 
 Scrub contract version 7, on the crash message, stack and trail before they

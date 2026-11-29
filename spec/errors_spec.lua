@@ -5,6 +5,23 @@
 local Errors = require('ravensight.errors')
 local json = require('ravensight.json')
 
+local FIXTURE
+do
+  local f = assert(io.open('spec/scrub-vectors.json', 'r'))
+  FIXTURE = json.decode(f:read('*a'))
+  f:close()
+end
+
+--- Length in UTF-16 code units, as the server counts the timing input.
+local function utf16Length(s)
+  local n = 0
+  for k = 1, #s do
+    local b = s:byte(k)
+    if b < 0x80 or b >= 0xC0 then n = n + (b >= 0xF0 and 2 or 1) end
+  end
+  return n
+end
+
 local function eq(a, b, msg) assert(a == b, (msg or '') .. ' expected ' .. tostring(b) .. ', got ' .. tostring(a)) end
 
 local VECTORS = {
@@ -62,7 +79,7 @@ local function capture(e, message, opts)
   return e:capture(opts)
 end
 
-return {
+local TESTS = {
   { 'the scrub matches the server scrub, vector for vector', function()
     for _, v in ipairs(VECTORS) do eq(Errors.scrub(v[1]), v[2], v[1]) end
   end },
@@ -79,17 +96,10 @@ return {
     eq(Errors.scrub(string.rep('a', 31) .. '1'), '[token]')
     eq(Errors.scrub(string.rep('a', 30) .. '1'), string.rep('a', 30) .. '1')
   end },
-  { 'the shared contract vectors (spec/scrub-vectors.json), every case', function()
-    local f = assert(io.open('spec/scrub-vectors.json', 'r'))
-    local fixture = json.decode(f:read('*a'))
-    f:close()
-    eq(fixture.version, 7, 'built to scrub contract version 7')
-    assert(#fixture.cases >= 70, 'the full version 7 set')
-    assert(#fixture.cases > 0)
-    for _, case in ipairs(fixture.cases) do
-      eq(Errors.scrub(case['in']), case.out, case.name)
-      eq(Errors.scrub(case.out), case.out, case.name .. ' (idempotent)')
-    end
+  { 'the shared contract vectors (spec/scrub-vectors.json) are version 8, the full set', function()
+    eq(FIXTURE.version, 8, 'built to scrub contract version 8')
+    eq(#FIXTURE.cases, 132, 'the version 8 set')
+    eq(#FIXTURE.timing.cases, 51, 'the version 8 timing set')
   end },
   { 'input is cut to 4 times the limit before the scrub, so 200,000 characters scrub fast', function()
     local big = string.rep('ab:cd 1.2.3.4 x@y.co ', 10000) -- over 200,000 characters
@@ -223,3 +233,22 @@ return {
     eq(Errors.isAutomatic({ rs_source = 'crash' }), false)
   end },
 }
+-- One test per shared vector and per timing case (contract version 8).
+for _, case in ipairs(FIXTURE.cases) do
+  TESTS[#TESTS + 1] = { 'scrub vector: ' .. case.name, function()
+    eq(Errors.scrub(case['in']), case.out, case.name)
+    eq(Errors.scrub(case.out), case.out, case.name .. ' (idempotent)')
+  end }
+end
+for _, case in ipairs(FIXTURE.timing.cases) do
+  TESTS[#TESTS + 1] = { 'scrub timing: ' .. case.name, function()
+    local times = math.ceil(FIXTURE.timing.length / utf16Length(case['repeat']))
+    local input = case.prefix .. string.rep(case['repeat'], times) .. case.suffix
+    local started = os.clock()
+    assert(type(Errors.scrub(input)) == 'string')
+    local ms = (os.clock() - started) * 1000
+    assert(ms < FIXTURE.timing.max_ms, string.format('%s took %.0f ms (limit %d)', case.name, ms, FIXTURE.timing.max_ms))
+  end }
+end
+
+return TESTS

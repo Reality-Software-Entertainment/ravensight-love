@@ -1,5 +1,28 @@
 # Changelog
 
+## 0.9.0 - 2026-11-29
+
+Needs a Ravensight server that answers `positionSampling` on the settings
+and session answers; until then nothing is sampled.
+
+### Added
+
+- `ravensight.samplePositions(getter)`, `stopSamplingPositions()` and `isSamplingPositions()` for Level heatmaps. The SDK reads `positionSampling.intervalSeconds` from the settings and session answers (2, 5, 10, 30 or 60; absent, 0, 1 or anything else is off) and, once per interval from `ravensight.update`, calls the getter and queues one `rs_position` event with `rs_kind` `position`, `rs_x`, `rs_y` and `level` through `track`. The getter returns `x, y, level` or `{ x = , y = , level = }`, or `nil` for no sample. At most 3,600 samples a session, reset when a new session opens. Nothing without a key or consent, while tracking is off, or while the window is minimised. A getter that raises an error or returns a bad shape sends nothing and warns once. A changed interval restarts the timer, 0 stops it, and the quit stops sampling. Desktop only: a love.js build returns `false, "not_on_web"`.
+
+Scrub contract version 8, on the crash message, stack and trail before they
+are queued. No API change for games.
+
+### Fixed
+
+- An email address glued to the end of one already scrubbed (`a@b.com_c@d.com`) becomes `[email]` too.
+- A web address loses its query and fragment even when it is joined to the word before it (`1.https://`, `-https://`, `9https://`, `x_https://`, a letter outside ASCII before it), and a web address inside another web address's path loses its `user:password@` too. These run as two last passes, after every other rule, so they only ever remove more.
+- A query or fragment runs through `(` and `)`, and white space everywhere is the server's set, including the no-break space and the ideographic space.
+- IPv6 short forms (`::1`, `[::1]:3000`, `fe80::1`) become `[ip]`, and so does an IPv4 address written as IPv6 (`::ffff:1.2.3.4`, `::1.2.3.4`), as one `[ip]`.
+- `Bearer`, token-shaped strings, `gt_` keys and IP addresses right after a letter outside ASCII are still scrubbed.
+- Every rule is a single scan of the text: the server's timing cases (100,000 characters each) scrub in well under 3 seconds. Some inputs took minutes before.
+
+- Screenshot uploads only go to Ravensight's own file host (or today's storage host until the switch), and are refused before sending otherwise, with `invalid_upload`. Uploads never follow a redirect: a redirect answer is `upload_failed`. This replaces the 0.7.2 check, which took any https host. No API change for games.
+
 ## 0.8.1 - 2026-11-28
 
 Scrub contract version 7, on the crash message, stack and trail before they

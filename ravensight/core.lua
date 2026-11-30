@@ -40,8 +40,12 @@ local Hmac = require(((...):gsub('core$', 'hmac')))
 local Core = {}
 Core.__index = Core
 
-Core.VERSION = '0.8.1'
+Core.VERSION = '0.9.0'
 Core.MAX_BATCH_SIZE = 50
+--- Sampled positions: the intervals, in seconds, a game's settings may give
+--- (anything else is off), and the most samples one session sends.
+Core.POSITION_SAMPLE_SECONDS = { [2] = true, [5] = true, [10] = true, [30] = true, [60] = true }
+Core.MAX_POSITION_SAMPLES = 3600
 Core.DEFAULT_RETRY_SECONDS = 10
 Core.MAX_BACKOFF_SECONDS = 300
 Core.QUIT_FLUSH_TIMEOUT_SECONDS = 1.5
@@ -224,6 +228,8 @@ end
 ---                                   Lua one (ravensight/hmac.lua)
 ---   device                          {model, osVersion, gpu} as the engine
 ---                                   reports them, any may be missing
+---   isHidden()                      true while the game's window is
+---                                   minimised or hidden: no position samples
 function Core.new(deps)
   assert(type(deps) == 'table', 'ravensight: core needs its dependencies')
   local self = setmetatable({}, Core)
@@ -245,6 +251,7 @@ function Core.new(deps)
   self.gzip = deps.gzip
   self.sha256 = deps.sha256 or Hmac.sha256
   self.device = Core.deviceFields(deps.device)
+  self.isHidden = deps.isHidden or function() return false end
   self.consent = Core.normalizeConsent(deps.consent)
   if type(deps.distribution) == 'string' and deps.distribution ~= '' then
     self.distribution = deps.distribution
@@ -299,6 +306,18 @@ function Core.new(deps)
   self.queueLoaded = false
   self.deliveryStats = { dropped_overflow = 0, dropped_too_old = 0, dropped_refused = 0 }
   self.exposed = {}
+
+  -- Sampled positions: off until a settings or session answer gives an
+  -- interval and the game calls samplePositions(). positionNextAt is the
+  -- now() the next sample is due, or nil while not sampling. The count is
+  -- per session: positionCountToken is the session it counts against.
+  self.positionSampling = { intervalSeconds = 0 }
+  self.positionGetter = nil
+  self.positionNextAt = nil
+  self.positionCount = 0
+  self.positionCountToken = nil
+  self.positionShapeWarned = false
+  self.positionThrowWarned = false
 
   -- identify(): {salt, accountHash} once hashed, or nil; a valid account id
   -- waiting for the salt or the player's yes (memory only); the salt from
@@ -428,6 +447,11 @@ function Core:update()
   if self.quitting and self.quitDeadline and t >= self.quitDeadline then
     self:finishQuit()
   end
+  if self.positionNextAt and t >= self.positionNextAt then
+    -- One sample per interval: a long frame never sends a burst.
+    self.positionNextAt = t + self.positionSampling.intervalSeconds
+    self:samplePosition()
+  end
   -- Events tracked this frame are written once, at the end of it.
   if self.queueDirty then self:saveQueue() end
 end
@@ -486,6 +510,7 @@ function Core:checkServerSettings()
         self.serverTrackingEnabled = parsed.trackingEnabled == true
       end
       self:readErrorCapture(parsed)
+      self:readPositionSampling(parsed)
     elseif status == 403 and Core.errorOf(body) == 'tracking_disabled' then
       self.serverTrackingEnabled = false
     elseif status == 401 or status == 403 then
@@ -560,6 +585,98 @@ function Core:readErrorCapture(parsed)
   self.errorTrailEnabled = switches.trail == true
 end
 
+-- ------------------------------------------------------- sampled positions
+
+--- Reads positionSampling { intervalSeconds } from a settings or session
+--- answer. Absent, 0, 1 or any other value is off. A changed interval
+--- restarts the timer; off stops it.
+function Core:readPositionSampling(parsed)
+  local answer = type(parsed) == 'table' and parsed.positionSampling
+  local seconds = type(answer) == 'table' and answer.intervalSeconds
+  if not (type(seconds) == 'number' and Core.POSITION_SAMPLE_SECONDS[seconds]) then seconds = 0 end
+  if seconds ~= self.positionSampling.intervalSeconds then
+    self.positionSampling = { intervalSeconds = seconds }
+    self.positionNextAt = nil
+  end
+  self:syncPositionTimer()
+end
+
+--- Starts the timer when there is a getter and an interval, stops it when
+--- either is missing. A running timer keeps its schedule.
+function Core:syncPositionTimer()
+  local seconds = self.positionSampling.intervalSeconds
+  if not self.positionGetter or seconds <= 0 or self.quitReady then
+    self.positionNextAt = nil
+  elseif not self.positionNextAt then
+    self.positionNextAt = self.now() + seconds
+  end
+end
+
+local function isCallable(fn)
+  if type(fn) == 'function' then return true end
+  local meta = type(fn) == 'table' and getmetatable(fn)
+  return type(meta) == 'table' and meta.__call ~= nil
+end
+
+--- Sets the getter (see ravensight.samplePositions). Returns true, or false
+--- and 'not_a_function'.
+function Core:samplePositions(getter)
+  if not isCallable(getter) then return false, 'not_a_function' end
+  self.positionGetter = getter
+  self.positionNextAt = nil
+  self:syncPositionTimer()
+  return true
+end
+
+function Core:stopSamplingPositions()
+  self.positionGetter = nil
+  self:syncPositionTimer()
+end
+
+--- True while a sampling timer is running.
+function Core:isSamplingPositions()
+  return self.positionNextAt ~= nil
+end
+
+local function isFinite(n)
+  return type(n) == 'number' and n == n and n ~= math.huge and n ~= -math.huge
+end
+
+--- One tick: asks the game where the player is and queues one sample.
+--- Never throws. Returns true when a sample was queued.
+function Core:samplePosition()
+  local getter = self.positionGetter
+  if not getter or not self.started or not self.trackingEnabled or self.keyRefused or self.quitting then return false end
+  local okHidden, hidden = pcall(self.isHidden)
+  if okHidden and hidden then return false end
+  if self.positionCount >= Core.MAX_POSITION_SAMPLES then return false end
+  local ok, a, b, c = pcall(getter)
+  if not ok then
+    if not self.positionThrowWarned then
+      self.positionThrowWarned = true
+      self.log('warn', 'samplePositions: the getter raised an error; no sample sent (further errors are not logged): ' .. tostring(a))
+    end
+    return false
+  end
+  if a == nil then return false end
+  local x, y, level = a, b, c
+  if type(a) == 'table' then
+    local okRead
+    okRead, x, y, level = pcall(function() return a.x, a.y, a.level end)
+    if not okRead then x = nil end
+  end
+  if not (isFinite(x) and isFinite(y) and type(level) == 'string' and level ~= '') then
+    if not self.positionShapeWarned then
+      self.positionShapeWarned = true
+      self.log('warn', 'samplePositions: the getter must return x, y, level (or { x = , y = , level = }) with finite numbers and a level name, or nil; no sample sent (further bad positions are not logged)')
+    end
+    return false
+  end
+  self:track('rs_position', { rs_kind = 'position', rs_x = x, rs_y = y, level = level })
+  self.positionCount = self.positionCount + 1
+  return true
+end
+
 --- True while automatic error capture may queue anything: tracking is on and
 --- the game's switch is not off.
 function Core:errorCaptureAllowed()
@@ -596,6 +713,13 @@ function Core:onSessionResponse(status, body, headers, generation, campaignLink)
       self.sessionExpiresAt = self.time() + (tonumber(parsed.expiresIn) or 86400)
       self:readErrorCapture(parsed)
       self.sessionAnswered = true
+      if self.positionCountToken and self.positionCountToken ~= self.sessionToken then
+        -- A new session starts a fresh count; the first session of the
+        -- launch keeps what was sampled before it opened.
+        self.positionCount = 0
+      end
+      self.positionCountToken = self.sessionToken
+      self:readPositionSampling(parsed)
       self:adoptSessionExtras(parsed)
       self:readIdentifySalt(parsed)
       self.backoff = Core.DEFAULT_RETRY_SECONDS
@@ -1646,6 +1770,7 @@ end
 function Core:finishQuit()
   if self.quitReady then return end
   self.quitReady = true
+  self:stopSamplingPositions()
   self:saveQueue()
 end
 

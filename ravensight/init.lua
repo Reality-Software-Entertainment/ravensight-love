@@ -222,6 +222,16 @@ local function sha256Function()
   return function(bytes) return love.data.hash('sha256', bytes) end
 end
 
+--- True while the game's window is minimised or hidden: position samples
+--- wait. (On mobile LÖVE stops calling love.update in the background.)
+local function windowHidden()
+  local window = love.window
+  if not window then return false end
+  if window.isMinimized and window.isMinimized() then return true end
+  if window.isVisible and window.isOpen and window.isOpen() and not window.isVisible() then return true end
+  return false
+end
+
 local function deviceFields()
   local fields = {}
   if love.graphics and love.graphics.getRendererInfo then
@@ -604,6 +614,7 @@ function ravensight.init(options)
     gzip = gzipFunction(),
     sha256 = sha256Function(),
     device = deviceFields(),
+    isHidden = windowHidden,
   })
   startNetwork()
   -- The session answer carries the game's switch: it releases or discards
@@ -720,6 +731,37 @@ end
 function ravensight.error(severity, message, opts)
   local name, props = Typed.error(severity, message, opts)
   return ravensight.track(name, props)
+end
+
+--- Samples where the player is for Level heatmaps, at the interval the
+--- game's settings give (positionSampling on the settings and session
+--- answers: every 2, 5, 10, 30 or 60 seconds; off by default, so the getter
+--- is never called until the studio turns it on). `getter()` returns
+--- x, y, level (or a table { x = , y = , level = }) in the game's own world
+--- units, or nil when there is nothing to sample (a menu, a cutscene). Each
+--- sample is one `rs_position` event with rs_kind "position", queued by
+--- track(), so consent and batching apply. At most 3,600 a session; none
+--- while tracking is off or the window is minimised. A getter that raises
+--- an error or returns something else sends nothing and logs one warning.
+--- Calling it again replaces the getter.
+---
+--- Returns true, or false and the reason: "not_a_function", "not_started"
+--- (before init, with no key, or with enabled = false) or "not_on_web" (a
+--- love.js build, where the page's JavaScript SDK reads the settings).
+function ravensight.samplePositions(getter)
+  if transportName == 'web' then return false, 'not_on_web' end
+  if not core or not core.samplePositions then return false, 'not_started' end
+  return core:samplePositions(getter)
+end
+
+--- Stops sampling positions. Safe to call at any time.
+function ravensight.stopSamplingPositions()
+  if core and core.stopSamplingPositions then core:stopSamplingPositions() end
+end
+
+--- True while position samples are being scheduled.
+function ravensight.isSamplingPositions()
+  return core ~= nil and core.isSamplingPositions ~= nil and core:isSamplingPositions()
 end
 
 --- Send what is queued now instead of waiting for the batching timer.

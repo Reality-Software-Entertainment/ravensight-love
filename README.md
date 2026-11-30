@@ -113,6 +113,7 @@ needs in a web build:
 | 0.4.0 | `web/ravensight-love-bridge.js` | 0.4.0 | The bridge also keeps the latest `health` line and tracks it once on `pagehide`, using `rs.track` only. Nothing new is required of the page's SDK. |
 | 0.7.0 | `web/ravensight-love-bridge.js` | 0.5.1 | The bridge passes the game's first config read after each config answer to `rs.getConfig`, so the page SDK counts the experiment exposure. A page SDK with no `getConfig` is skipped. Delivery (saved queue, origins, compression, signing) on the web is the page SDK's. |
 | 0.8.0 | `web/ravensight-love-bridge.js` | 0.5.1 | No change to the bridge. To identify players in a web build, call `rs.identify()` and `rs.resetIdentity()` on the page's SDK, which needs `ravensight` 0.12.0. Campaign links in a web build are read from the page address by the page's SDK, from `ravensight` 0.8.0. |
+| 0.9.0 | `web/ravensight-love-bridge.js` | 0.5.1 | No change to the bridge. `samplePositions()` is desktop only for now and returns `false, "not_on_web"` in a web build. |
 
 Nothing in ravensight-love 0.2.0, 0.3.0 or 0.4.0 needs the 0.4.1 additions (`rs.session()`
 and `rs.sessionTokenFor()`), so 0.4.0 or newer is enough. The bridge does not
@@ -350,6 +351,9 @@ end
 | `setAttribution(attribution)` | Where this install was acquired, sent once per install. |
 | `setCampaignLink(linkId)` | Send a Ravensight campaign link id with the next session. Returns `true`, or `false` and `"invalid_link"` (or `"use_javascript"` in a web build, where the page reads it). See "Campaign links". |
 | `getDeliveryStats()` | Desktop: events let go of since launch, `dropped_overflow`, `dropped_too_old`, `dropped_refused`. |
+| `samplePositions(getter)` | Sample where the player is, once per interval, when the game's settings turn it on. Returns `true`, or `false` and `"not_a_function"`, `"not_started"` or `"not_on_web"`. See "Sampled positions". |
+| `stopSamplingPositions()` | Stop sampling positions. |
+| `isSamplingPositions()` | `true` while samples are being scheduled. |
 | `flush()` | Send what is queued now instead of waiting for the timer. |
 | `submitFeedback(message, category, rating)` | Send player feedback. `category` is optional and one of `bug`, `suggestion`, `complaint`, `praise`, `playtest` or `other`; `rating` is optional and a whole number from 1 to 5. Needs an open session. Returns `true` when sent, or `false` and a reason (`"invalid_category"`, `"invalid_rating"`, `"no_session"`, `"empty_message"`, `"tracking_disabled"`, or `"not_started"` before `init`, with `enabled = false` or while inert) when refused before sending. |
 | `setTrackingEnabled(enabled)` | The player's choice, remembered across launches. `false` drops the queue and sends nothing, not even the startup check. With `consent = "opt_in"`, `true` is the yes that starts everything. |
@@ -449,6 +453,39 @@ sends no health event. The web summary has no memory or boot figure.
 An Android or iOS build has no quit to hook, so it sends no health event
 yet.
 
+## Sampled positions
+
+`samplePositions(getter)` shows where players spend their time on a Level
+heatmap. Give it a function that returns where the player is, in your game's
+own world units, and the level name, or `nil` when there is nothing to
+sample (a menu, a cutscene):
+
+```lua
+ravensight.samplePositions(function()
+  if not player then return nil end
+  return player.x, player.y, currentLevel
+end)
+```
+
+A table `{ x = , y = , level = }` works too. It is off by default: the studio
+turns it on in the game's settings and picks how often, every 2, 5, 10, 30 or
+60 seconds. Until then the SDK never calls your function. The samples run
+from `ravensight.update`. Each sample is one `rs_position` event with
+`rs_kind` `position`, `rs_x`, `rs_y` and `level`, sent like any other event,
+so it is one event on the event meter: at every 5 seconds, an hour of play is
+720 events. Turning it off in the settings stops the samples, also for builds
+already shipped.
+
+- At most 3,600 samples a session; the count starts over with a new session.
+- Nothing without a key or the player's consent, while tracking is off, or
+  while the window is minimised.
+- A function that raises an error or returns something else (no level, a
+  `nan`) sends nothing and logs one warning; the game keeps running.
+- Calling it again replaces the function. `stopSamplingPositions()` stops it,
+  and so does the quit.
+- Desktop only for now. In a love.js web build it returns `false` and
+  `"not_on_web"`, since the page's JavaScript SDK reads the game's settings.
+
 ## Error capture
 
 On by default. When your game crashes, the SDK sends the error as one
@@ -476,9 +513,12 @@ no digit and no `/`, is made of words, and is followed by `(` or sits right
 after `.` or `::`; a long name anywhere else becomes `[token]`. A file path
 is made of words, and starts with `/` or has a real file extension (a dot
 and 1 to 6 letters or digits that end there) after it. Paths keep their files while secrets, with or without digits or
-slashes, do not; IP addresses become `[ip]`; `/Users/<name>`, `/home/<name>`,
+slashes, do not; IP addresses become `[ip]`, short forms included (`::1`,
+`fe80::1`, `::ffff:1.2.3.4`); `/Users/<name>`, `/home/<name>`,
 `C:\Users\<name>` and `C:\Documents and Settings\<name>` become `~`, the
-whole name, spaces included; a URL loses its query and fragment.
+whole name, spaces included; a URL loses its query and fragment, even when it
+is joined to the word before it. The device checks its scrub against the
+server's own test cases, timing cases included.
 
 **It survives the crash.** The crash is written to the save folder (the same
 `ravensight_queue.json` used on quit) before your handler runs. While the
@@ -812,6 +852,7 @@ ravensight.resetIdentity()                -- on sign-out
 | Batching | 2 seconds after the first waiting event, or at 50 events | On a timer, or at 50 events |
 | Identify | `identify(accountId)`, `resetIdentity()` | `identify(accountId)`, `resetIdentity()` |
 | Campaign links | `setCampaignLink(linkId)` on the desktop; the page's SDK on the web | Read from `rs_link` on the page address; `setCampaignLink(linkId)` from 0.12.0 |
+| Sampled positions | `samplePositions(getter)` on the desktop; not in a web build | `samplePositions(getPosition)` from 0.13.0 |
 | Web | Through the bridge to the JavaScript SDK | Runs on the page |
 
 ## Develop
@@ -903,8 +944,11 @@ a server cancellation or request a refund. Text limits are checked in UTF-8
 bytes, which is conservative for non-ASCII text.
 
 Reports use bounded native libcurl or WinHTTP transfers in the existing worker;
-API tokens are never attached to the separate signed storage upload. Redirects are
-refused, each response is capped at 64 KiB, and signed form fields precede the
+API tokens are never attached to the separate signed storage upload. The upload
+goes only to Ravensight's own file host (or today's storage host until the switch),
+over https with no user info, port or fragment; any other address is refused before
+anything is sent, with `invalid_upload`. Redirects are refused (a redirect answer is
+`upload_failed` and is never followed), each response is capped at 64 KiB, and signed form fields precede the
 binary file. Platforms lacking those transports fail closed. The legacy HTTPS
 module and shell-curl fallback remain available for analytics but are not used for
 screenshots. In love.js use the JavaScript SDK's report API on the hosting page;

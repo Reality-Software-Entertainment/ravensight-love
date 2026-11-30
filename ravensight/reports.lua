@@ -2,18 +2,43 @@
 local prefix = (...):gsub('reports$', '')
 local json = require(prefix .. 'json')
 local Reports = {}
--- The host of an upload address the API returned, lowercased, or nil when the
--- address is not one a screenshot may go to. No storage host is built in: the
--- address must be https, name a plain host (dotted, not localhost or an
--- address literal) with no user info or port, and carry at most a plain path.
-local function uploadHost(url)
-  if type(url)~='string' or #url>2048 then return nil end
-  local host,path=url:match('^https://([%w%.%-]+)(.*)$')
-  if not host or #host>253 or not host:find('.',1,true) or host:find('^[%.%-]') or host:find('[%.%-]$') or host:find('..',1,true) then return nil end
-  if path~='' and not path:match('^/[%w%-%._~/%%]*$') then return nil end
+-- The upload host check, version 1 (the platform's files domain plan; the
+-- shared cases are spec/upload-host-vectors.json). A screenshot goes only to
+-- Ravensight's own file host, or to a storage host the API signs for today.
+Reports.ALLOWED_HOSTS = { 'files.ravensight.io' }
+-- The storage hosts the API signs for today, kept until our own files host is
+-- switched on; see the platform's files domain plan. Listed as the lower-case
+-- hex SHA-256 of each host name, never by name.
+Reports.LEGACY_HOST_SHA256 = {
+  '122a74a5f5c4b2117d5164b9ee95b65acdcf84a07cd7f61f9c7866e77dce5d3b',
+  '06c38eaa529f42579c9f1c736ab9dedcb576ed537a927fc107ba49db7ba6e5b6',
+  'd6659f726f4a58691c4004f477056bc8ea49bbc3a2e5215b7fea69cb0224a649',
+}
+Reports.MAX_UPLOAD_URL = 8192
+--- The lower-cased host of an upload address the API returned, or nil when a
+--- screenshot may not go there. Pure: no network. `hash` returns the
+--- lower-case hex SHA-256 of a string (the one the reports module is given);
+--- `allowedHosts` and `legacyHostSha256` default to the built-in lists.
+function Reports.uploadHost(url, hash, allowedHosts, legacyHostSha256)
+  -- 1. a string of 1 to 8192 characters; 2. printable ASCII only (0x21 to 0x7E);
+  -- 3. no @, backslash or #; 4. exactly "https://" in lower case.
+  if type(url)~='string' or #url<1 or #url>Reports.MAX_UPLOAD_URL then return nil end
+  if url:find('[^\33-\126]') or url:find('[@\\#]') or url:sub(1,8)~='https://' then return nil end
+  -- 5. the host runs to the first / or the end; 6. not empty, only A-Z a-z 0-9 . -
+  local host=url:match('^https://([^/]*)')
+  if not host or host=='' or host:find('[^%w%.%-]') then return nil end
+  -- 7. lower case; 8. an exact allowed host, or a listed digest of the host's bytes.
   host=host:lower()
-  if host:match('^[%d%.]+$') or host:match('%.localhost$') then return nil end
-  return host
+  for _,allowed in ipairs(allowedHosts or Reports.ALLOWED_HOSTS) do
+    if host==allowed then return host end
+  end
+  if type(hash)~='function' then return nil end
+  local ok,digest=pcall(hash,host)
+  if not ok or type(digest)~='string' then return nil end
+  for _,listed in ipairs(legacyHostSha256 or Reports.LEGACY_HOST_SHA256) do
+    if digest==listed then return host end
+  end
+  return nil
 end
 local categories = {bug=true,suggestion=true,complaint=true,praise=true,playtest=true,other=true}
 local function validPng(png)
@@ -21,7 +46,10 @@ local function validPng(png)
   local function number(at) local a,b,c,d=png:byte(at,at+3);return ((a*256+b)*256+c)*256+d end
   return number(9)==13 and number(17)>0 and number(21)>0 and number(17)<=1600 and number(21)<=1600
 end
-function Reports.new(core, hash)
+--- `hosts` is optional ({allowedHosts=..., legacyHostSha256=...}) and replaces the
+--- built-in upload host lists; the specs use it, a game never needs it.
+function Reports.new(core, hash, hosts)
+  hosts=hosts or {}
   local states=setmetatable({}, {__mode='k'})
   local function active(state)
     return core:isTrackingEnabled() and core.sessionToken ~= '' and (not state.token or (state.token==core.sessionToken and state.device==core.deviceId))
@@ -69,8 +97,10 @@ function Reports.new(core, hash)
       local function finalize() send('/reports/'..state.id..'/finalize','{}',function(result) if result.status=='pending' then finish(nil,'invalid_response') else accept(result) end end) end
       if state.uploaded then finalize();return end
       send('/reports/'..state.id..'/upload','{}',function(grant)
-        -- A later grant for this report (a retry) must name the host the first one did.
-        local host=uploadHost(grant.url)
+        -- Checked before anything is sent. A later grant for this report (a retry)
+        -- must name the host the first one did. The upload transports never
+        -- follow a redirect, and any answer outside 2xx is upload_failed.
+        local host=Reports.uploadHost(grant.url,hash,hosts.allowedHosts,hosts.legacyHostSha256)
         if not host or (state.uploadHost and state.uploadHost~=host) or type(grant.fields)~='table' then finish(nil,'invalid_upload');return end
         state.uploadHost=host
         local boundary='ravensight_'..state.payload:sub(-20):gsub('[^%w]','')..core.randomHex(16)

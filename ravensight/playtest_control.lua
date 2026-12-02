@@ -19,7 +19,8 @@
 -- never crosses the socket and is never logged or written anywhere.
 --
 -- This file needs nothing from the engine: the caller passes the socket
--- library, the clock, the random source and HMAC. MIT licensed.
+-- library, the clock, the random source and HMAC. The same file ships in the
+-- LÖVE and Defold SDKs. MIT licensed.
 
 local M = {}
 

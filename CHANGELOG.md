@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- Playtest time control (the pause hook). When a playtest runner launches a desktop build with `RAVENSIGHT_PLAYTEST_CONTROL`, `RAVENSIGHT_PLAYTEST_TOKEN` and `RAVENSIGHT_PLAYTEST_RUN_ID`, the SDK connects to the runner on `127.0.0.1` from `ravensight.update`, and the two prove to each other that they hold the launch's secret (a mutual HMAC-SHA256 challenge; the secret never crosses the socket) before the game obeys anything. The runner can then pause, slow down or advance the game's clock. LÖVE has no global clock, so the game multiplies its `dt` by `ravensight.playtestTimeScale()` and registers `ravensight.setPlaytestTimeHandler(fn, unscaledTimeStops)`; without a handler the hello advertises no capabilities and the game is played in real time as before. A pause always ends on its own (the watchdog, 30 seconds by default) and a lost runner resumes the game at once. Needs no key, sends no analytics, and is off on the web, on mobile, without the variables, or with `playtestControl = false`. New module `ravensight/playtest_control.lua`; conformance with the shared `spec/pause-hook-vectors.json`, plus `love spec/loopback` over a real socket.
+
 ## 0.9.0 - 2026-11-29
 
 Needs a Ravensight server that answers `positionSampling` on the settings

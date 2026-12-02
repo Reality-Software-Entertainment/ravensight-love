@@ -335,6 +335,7 @@ end
 | `debug` | `false` | Print informational messages too. Warnings always print. |
 | `performance` | `false` | Sample the frame rate once a second and send one `health` event per session. See "Typed events". |
 | `errorCapture` | `true` | `false` turns automatic error capture off for this game build. See "Error capture". The manual `ravensight.error` still works. |
+| `playtestControl` | `true` | `false` keeps the playtest pause hook off for this build, even in a playtest run. See "Playtest time control". |
 
 ### Functions
 
@@ -793,6 +794,51 @@ same `RAVENSIGHT_PLAYTEST_TOKEN` and `RAVENSIGHT_PLAYTEST_RUN_ID` variables as
 every other SDK: it then uses a throwaway id and tags every event as
 synthetic, so persona sessions never mix with real players.
 
+### Playtest time control
+
+A playtest runner can pause your game while its playtester decides what to
+do, slow it down, or run it for an exact stretch of game time, so a slow
+decision never costs the player a life. LÖVE has no global game clock the
+SDK could stop, so your game does it: multiply your `dt` by
+`ravensight.playtestTimeScale()` and register a handler.
+
+```lua
+function love.load()
+  -- Register before the first ravensight.update.
+  ravensight.setPlaytestTimeHandler(function(scale) return true end)
+  ravensight.init({ ingestKey = "gt_live_..." })
+end
+
+function love.update(dt)
+  ravensight.update(dt)
+  local gameDt = dt * ravensight.playtestTimeScale() -- 0 while paused
+  world:update(gameDt)
+end
+```
+
+- `ravensight.playtestTimeScale()` is `0` while the runner holds the game
+  paused, a number below 1 while it slows the game, and `1` otherwise. It is
+  always `1` outside a playtest run.
+- `ravensight.setPlaytestTimeHandler(fn, unscaledTimeStops)`: `fn(scale)` is
+  called whenever the scale changes and returns `true` once your game applies
+  it, or `false` to refuse (the runner is told and nothing changes). Pass
+  `unscaledTimeStops = true` when nothing in your game moves on real time
+  while paused. `nil` removes the handler.
+- **A game that does not register the handler is not paused.** Its hello
+  tells the runner it cannot be paused, and the runner plays it in real time,
+  exactly as before.
+
+The hook is off unless the runner launched the game with its three
+variables (`RAVENSIGHT_PLAYTEST_CONTROL`, `RAVENSIGHT_PLAYTEST_TOKEN` and
+`RAVENSIGHT_PLAYTEST_RUN_ID`) on Windows, macOS or Linux, so a player's build
+never opens a socket. It needs no ingest key and sends no analytics. The
+game connects only to `127.0.0.1`, and each side proves it holds the
+launch's secret before the game obeys anything; the secret itself never
+crosses the socket. A pause always ends: after 30 seconds without word from
+the runner (or the time it asked for), or the moment the runner goes away,
+the game runs again at its own speed. `playtestControl = false` in `init`
+keeps the hook off.
+
 ## Identify players who sign in
 
 If your game has its own login, call `identify()` once the player signs in
@@ -859,6 +905,7 @@ ravensight.resetIdentity()                -- on sign-out
 
 ```
 luajit spec/run.lua                 # the Lua test suite, no LÖVE needed
+love spec/loopback                  # the playtest pause hook over a real loopback socket
 node --test web/bridge.test.mjs     # the love.js bridge, Node 20 or newer
 love example                        # a small game that uses the SDK (inert unless RAVENSIGHT_INGEST_KEY is set)
 ```

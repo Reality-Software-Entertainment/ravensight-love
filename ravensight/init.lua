@@ -53,6 +53,8 @@ local heldCampaignLink -- a campaign link id set before init (memory only)
 local CRASH_FILE = 'ravensight_crash.json'
 local sdkPrinting = false -- true while the SDK prints its own line
 
+local os_getenv = os.getenv
+
 local SDK_LINE = 'Ravensight: '
 local WEB_TAG = '__RAVENSIGHT__ '
 
@@ -260,6 +262,62 @@ local function playtestFromEnvironment()
     job_id = os.getenv('RAVENSIGHT_PLAYTEST_JOB_ID'),
     persona = os.getenv('RAVENSIGHT_PLAYTEST_PERSONA'),
   }
+end
+
+-- ------------------------------------------------------- playtest time
+
+-- The playtest pause hook (ravensight/playtest_control.lua). Off unless the
+-- runner set its three variables on a desktop build; the game reads
+-- ravensight.playtestTimeScale() and registers a handler to be paused.
+local timeChannel   -- the channel to the runner, while the hook is on
+local timeCore      -- its state machine
+local timeHandler   -- the game's handler, function(scale) -> true
+local timeStops = false
+local timeLast      -- love.timer.getTime() at the last tick
+
+local function startPlaytestTime(options)
+  if options.playtestControl == false or config.transport == 'web' then return end
+  local system = systemName()
+  local desktop = system == 'OS X' or system == 'Windows' or system == 'Linux'
+  local P = require(modulePrefix .. 'playtest_control')
+  if not P.shouldActivate(os_getenv, desktop, false) then return end
+  local okSocket, socket = pcall(require, 'socket')
+  if not okSocket or type(socket) ~= 'table' then return end
+  local port, nonce = P.parseControl(os_getenv('RAVENSIGHT_PLAYTEST_CONTROL'))
+  local Hmac = require(modulePrefix .. 'hmac')
+  local sha256 = sha256Function()
+  local transport = P.luaSocketTransport(socket, port)
+  timeCore = P.newCore(1, function(scale)
+    if timeHandler then return timeHandler(scale) end
+    return true
+  end)
+  local runId = os_getenv('RAVENSIGHT_PLAYTEST_RUN_ID')
+  timeChannel = P.newChannel({
+    port = port, nonce = nonce, core = timeCore,
+    hmacHex = function(key, message) return Hmac.hex(key, message, sha256) end,
+    randomBytes = function(n) return P.hexToBytes(randomHex(n)) end,
+    connect = transport.connect, connected = transport.connected,
+    hello = function()
+      local major, minor, revision = 0, 0, 0
+      if love.getVersion then major, minor, revision = love.getVersion() end
+      return {
+        run_id = runId, sdk = 'love', sdk_version = Core.VERSION,
+        engine = string.format('LOVE %d.%d.%d', major, minor, revision),
+        capabilities = timeHandler and P.CAPABILITIES or P.EMPTY_ARRAY,
+        pause_mode = timeHandler and 'callback' or 'none',
+        unscaled_time = timeHandler and (timeStops and 'stops' or 'keeps_running') or 'unknown',
+      }
+    end,
+  })
+  timeLast = love.timer and love.timer.getTime and love.timer.getTime() or os.clock()
+end
+
+local function tickPlaytestTime()
+  if not timeChannel or timeChannel.closed then return end
+  local now = love.timer and love.timer.getTime and love.timer.getTime() or os.clock()
+  local realMs = math.max(0, (now - timeLast) * 1000)
+  timeLast = now
+  timeChannel.tick(realMs)
 end
 
 -- ----------------------------------------------------------------- network
@@ -567,6 +625,8 @@ function ravensight.init(options)
     performance = options.performance == true,
     errorCapture = options.errorCapture ~= false,
   }
+  -- The pause hook needs no key and is not analytics: it starts first.
+  startPlaytestTime(options)
   -- Switched off by the game: no session, no queue, every call a no-op.
   if not config.enabled then
     log('info', 'disabled by the enabled option; nothing is sent this run')
@@ -642,6 +702,7 @@ end
 --- love.update(dt). Pass dt so performance sampling can use it; the
 --- no-argument form still works (it falls back to love.timer.getDelta).
 function ravensight.update(dt)
+  tickPlaytestTime()
   if not core then return end
   if health then
     if dt == nil and love.timer and love.timer.getDelta then dt = love.timer.getDelta() end
@@ -1033,6 +1094,27 @@ end
 --- Switch into playtest mode by hand. Normally read from the environment.
 function ravensight.setPlaytestContext(ctx)
   if core and core.setPlaytestContext then core:setPlaytestContext(ctx) end
+end
+
+
+--- The scale the game should run its clock at this frame while a playtest
+--- runner holds it: 0 paused, below 1 slowed, otherwise 1. Multiply your
+--- game's dt by it. Always 1 outside a playtest run.
+function ravensight.playtestTimeScale()
+  if timeCore and not (timeChannel and timeChannel.closed) then return timeCore.engineScale() end
+  return 1
+end
+
+--- Registers the game's playtest time handler: fn(scale) applies the scale
+--- (0 paused) to the game's own clock and returns true, or false to refuse.
+--- Register it before the first ravensight.update so the runner hears the
+--- game can be paused; without it the game is played in real time. Pass
+--- unscaledTimeStops = true when nothing in the game runs on real time
+--- while paused. Pass nil to remove it.
+function ravensight.setPlaytestTimeHandler(fn, unscaledTimeStops)
+  assert(fn == nil or type(fn) == 'function', 'ravensight.setPlaytestTimeHandler: pass a function or nil')
+  timeHandler = fn
+  timeStops = unscaledTimeStops == true
 end
 
 return ravensight

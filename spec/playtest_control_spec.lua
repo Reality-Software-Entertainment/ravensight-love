@@ -631,7 +631,7 @@ end)
 -- ------------------------------------------------ ravensight.init glue
 
 --- A fresh SDK on a fake LÖVE with a fake LuaSocket and environment.
-local function bootSdk(system, env, options)
+local function bootSdk(system, env, options, loveExtra)
   for name in pairs(package.loaded) do
     if name == 'ravensight' or name:match('^ravensight%.') then package.loaded[name] = nil end
   end
@@ -643,6 +643,7 @@ local function bootSdk(system, env, options)
     timer = { getTime = function() return w.now end },
     getVersion = function() return 11, 5, 0 end,
   }
+  for k, v in pairs(loveExtra or {}) do _G.love[k] = v end
   package.loaded.socket = {
     tcp = function()
       w.connects = w.connects + 1
@@ -794,6 +795,122 @@ test('SDK: a view provider without a time handler offers nothing', function()
   local fine = pcall(w.sdk.setPlaytestViewProvider, 'not a function')
   assert(not fine, 'only a function or nil')
   if w.restore then w.restore() end
+end)
+
+-- --------------------------------------------- game frames (section 11)
+
+--- A fake love.graphics whose captureScreenshot hands its image over when
+--- the test calls present(), the way LÖVE does once the frame is drawn, and
+--- a love.data whose base64 the core uses.
+local function fakeGraphics(width, height, png)
+  local g = { pending = {}, encodes = 0 }
+  g.graphics = {
+    captureScreenshot = function(fn) g.pending[#g.pending + 1] = fn end,
+  }
+  g.data = {
+    encode = function(container, format, s)
+      assert(container == 'string' and format == 'base64', 'base64 as a string')
+      g.encodes = g.encodes + 1
+      return P.base64(s)
+    end,
+  }
+  g.present = function()
+    local due = g.pending
+    g.pending = {}
+    for _, fn in ipairs(due) do
+      fn({
+        encode = function(_, format)
+          assert(format == 'png', 'png')
+          return { getString = function() return png end }
+        end,
+        getDimensions = function() return width, height end,
+      })
+    end
+  end
+  return g
+end
+
+local PNG = '\137PNG\r\n\26\n' .. string.rep('x', 40000)
+
+test('SDK: LÖVE frames are offered by default and a capture answers after the frame is drawn, while paused', function()
+  local g = fakeGraphics(640, 360, PNG)
+  local w = bootSdk(SDK_DESKTOP, runnerEnv(), nil, { graphics = g.graphics, data = g.data })
+  w.sdk.setPlaytestTimeHandler(function() return true end)
+  w.tick(16)
+  local hello = shakeHands(w)
+  eq(P.encode(hello.params.capabilities), '["pause","resume","time_scale","advance","state","frame"]', 'capabilities')
+  w.sock.inbox[#w.sock.inbox + 1] = '{"jsonrpc":"2.0","id":1,"method":"pause"}\n'
+  w.sock.inbox[#w.sock.inbox + 1] = '{"jsonrpc":"2.0","id":2,"method":"frame"}\n'
+  w.sock.inbox[#w.sock.inbox + 1] = '{"jsonrpc":"2.0","id":3,"method":"state"}\n'
+  w.tick(16)
+  local lines = {}
+  for line in w.sock.sent:gmatch('([^\n]*)\n') do lines[#lines + 1] = P.decode(line) end
+  eq(#lines, 1, 'only the pause answers before the frame is drawn')
+  eq(lines[1].id, 1)
+  eq(#g.pending, 1, 'one screenshot asked for')
+  w.sock.sent = ''
+  g.present()  -- love.graphics.present: the frame is drawn
+  w.tick(16)
+  lines = {}
+  for line in w.sock.sent:gmatch('([^\n]*)\n') do lines[#lines + 1] = P.decode(line) end
+  eq(#lines, 2, 'the capture, then the held state')
+  eq(lines[1].id, 2)
+  eq(lines[1].result.paused, true, 'still paused')
+  local f = lines[1].result.frame
+  eq(f.id, 1) eq(f.width, 640) eq(f.height, 360) eq(f.bytes, #PNG) eq(f.offset, 0)
+  eq(f.data, P.base64(PNG:sub(1, 36864)), 'first chunk')
+  assert(g.encodes >= 1, "love.data's base64 is used")
+  eq(lines[2].id, 3)
+  w.sock.sent = ''
+  w.sock.inbox[#w.sock.inbox + 1] = '{"jsonrpc":"2.0","id":4,"method":"frame","params":{"id":1,"offset":36864}}\n'
+  w.tick(16)
+  local chunk = P.decode(w.sock.sent:match('^([^\n]*)\n'))
+  eq(chunk.result.frame.data, P.base64(PNG:sub(36865)), 'last chunk')
+  if w.restore then w.restore() end
+end)
+
+test('SDK: playtestFrames = false, no graphics or no time handler offer no frames', function()
+  local g = fakeGraphics(4, 4, PNG)
+  local w = bootSdk(SDK_DESKTOP, runnerEnv(), { optional = true, playtestFrames = false }, { graphics = g.graphics })
+  w.sdk.setPlaytestTimeHandler(function() return true end)
+  w.tick(16)
+  local hello = shakeHands(w)
+  eq(P.encode(hello.params.capabilities), '["pause","resume","time_scale","advance","state"]', 'switched off')
+  w.sock.inbox[#w.sock.inbox + 1] = '{"jsonrpc":"2.0","id":1,"method":"frame"}\n'
+  w.tick(16)
+  eq(P.decode(w.sock.sent:match('^([^\n]*)\n')).error.code, -32601, 'unknown method')
+
+  w = bootSdk(SDK_DESKTOP, runnerEnv())
+  w.sdk.setPlaytestTimeHandler(function() return true end)
+  w.tick(16)
+  hello = P.decode(w.sock.sent:match('^([^\n]*)\n'))
+  eq(P.encode(hello.params.capabilities), '["pause","resume","time_scale","advance","state"]', 'no love.graphics')
+
+  w = bootSdk(SDK_DESKTOP, runnerEnv(), nil, { graphics = g.graphics })
+  w.tick(16)
+  hello = P.decode(w.sock.sent:match('^([^\n]*)\n'))
+  eq(hello.params.pause_mode, 'none')
+  eq(#hello.params.capabilities, 0, 'a none hello lists nothing')
+end)
+
+test('SDK: setPlaytestFrameProvider replaces the default, even with frames switched off', function()
+  local w = bootSdk(SDK_DESKTOP, runnerEnv(), { optional = true, playtestFrames = false })
+  w.sdk.setPlaytestTimeHandler(function() return true end)
+  w.sdk.setPlaytestFrameProvider(function(callback) callback('\137PNGabc', 3, 2) end)
+  w.tick(16)
+  local hello = shakeHands(w)
+  eq(P.encode(hello.params.capabilities), '["pause","resume","time_scale","advance","state","frame"]', 'capabilities')
+  w.sock.inbox[#w.sock.inbox + 1] = '{"jsonrpc":"2.0","id":1,"method":"frame"}\n'
+  w.tick(16)
+  local answer = P.decode(w.sock.sent:match('^([^\n]*)\n'))
+  eq(answer.result.frame.width, 3)
+  eq(answer.result.frame.data, P.base64('\137PNGabc'))
+  assert(not pcall(w.sdk.setPlaytestFrameProvider, 'no'), 'only a function or nil')
+  w.sdk.setPlaytestFrameProvider(nil)
+  w.sock.sent = ''
+  w.sock.inbox[#w.sock.inbox + 1] = '{"jsonrpc":"2.0","id":2,"method":"frame"}\n'
+  w.tick(16)
+  eq(P.decode(w.sock.sent:match('^([^\n]*)\n')).error.code, -32601, 'removed, and frames are off')
 end)
 
 return tests

@@ -336,6 +336,7 @@ end
 | `performance` | `false` | Sample the frame rate once a second and send one `health` event per session. See "Typed events". |
 | `errorCapture` | `true` | `false` turns automatic error capture off for this game build. See "Error capture". The manual `ravensight.error` still works. |
 | `playtestControl` | `true` | `false` keeps the playtest pause hook off for this build, even in a playtest run. See "Playtest time control". |
+| `playtestFrames` | `true` | `false` stops the SDK sending the playtest runner pictures of your game's screen. See "Game frames for the playtest". |
 
 ### Functions
 
@@ -880,6 +881,44 @@ end)
 - Only the playtest runner that launched the game reads the view, on the
   same machine, and only when it asks. Nothing is sent to Ravensight, and
   nothing is read when no runner asks.
+
+#### Game frames for the playtest
+
+The playtest runner has to see your game. Instead of capturing the screen
+itself (on macOS that needs the Screen Recording permission), it can ask the
+game for a picture of what it just drew. The SDK answers with
+`love.graphics.captureScreenshot`: the next frame your game draws, the whole
+window at its pixel size, as a PNG. This works while the runner holds the
+game paused, because your game keeps drawing at scale 0, and it runs no game
+time.
+
+It is on by default and needs nothing from you beyond the time handler: a
+game whose hello offers no pause offers no frames either. Keep calling
+`ravensight.update(dt)` every frame, paused or not; the picture is sent on
+the update after the frame is drawn.
+
+- `playtestFrames = false` in `init` turns it off.
+- `ravensight.setPlaytestFrameProvider(fn)` replaces the screenshot with your
+  own picture, for example a canvas you render the game into. `fn(callback)`
+  takes the next frame and calls `callback(pngBytes, width, height)`, with the
+  PNG as a string and its size in pixels, either at once or later (after the
+  frame is drawn), or `callback(nil)` when there is no frame right now. A
+  provider you set is used even with `playtestFrames = false`. `nil` goes
+  back to the default.
+
+```lua
+ravensight.setPlaytestFrameProvider(function(callback)
+  local data = gameCanvas:newImageData()
+  callback(data:encode("png"):getString(), data:getDimensions())
+end)
+```
+
+- A picture that does not arrive within 2 seconds, is empty, is larger than
+  16,384 pixels on a side or 16 MB, or a provider that raises an error is
+  sent as no frame; it never stops the game or the runner.
+- Only the playtest runner that launched the game asks for frames, on the
+  same machine. Nothing is sent to Ravensight, and nothing is captured when
+  no runner asks.
 
 ## Identify players who sign in
 

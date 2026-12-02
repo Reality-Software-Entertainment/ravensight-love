@@ -302,14 +302,16 @@ end
 -- game reads it on the same machine; it is never sent anywhere else.
 M.VIEW3D = { MAX_BYTES = 4096, MAX_NAME_CHARS = 64, MAX_ABS = 1000000, MIN_DIRECTION = 0.000001, DECIMALS = 3 }
 
---- The hello's capabilities with the 3D view offered (vectors view3d.hello):
---- "view3d" after the others when the game can answer it, never for a
---- pause_mode "none" hello, which lists nothing.
-function M.helloCapabilities(pauseMode, capabilities, view3d)
-  if pauseMode == 'none' or not view3d then return capabilities end
+--- The hello's capabilities with the 3D view and game frames offered
+--- (vectors view3d.hello and frame.hello): "view3d" after the others when the
+--- game can answer it, then "frame" last when it can send frames, never for
+--- a pause_mode "none" hello, which lists nothing.
+function M.helloCapabilities(pauseMode, capabilities, view3d, frame)
+  if pauseMode == 'none' or not (view3d or frame) then return capabilities end
   local out = setmetatable({}, ARRAY)
   for k = 1, #capabilities do out[k] = capabilities[k] end
-  out[#out + 1] = 'view3d'
+  if view3d then out[#out + 1] = 'view3d' end
+  if frame then out[#out + 1] = 'frame' end
   return out
 end
 
@@ -408,6 +410,42 @@ function M.readView3d(provider)
   return view
 end
 
+-- ----------------------------------------------------------- game frames
+
+-- Game frames (contract section 11): a game with a frame provider sends the
+-- runner that launched it a PNG of what it draws, in base64 chunks, so the
+-- runner needs no screen capture of its own. Only that runner reads it, on
+-- this machine; nothing is sent anywhere else.
+M.FRAME = { CHUNK_BYTES = 36864, MAX_BYTES = 16777216, MAX_SIDE = 16384, CAPTURE_GUARD_MS = 2000 }
+
+local B64 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/'
+local B64CHAR = {}
+for k = 0, 63 do B64CHAR[k] = B64:sub(k + 1, k + 1) end
+
+--- Standard base64 (RFC 4648: "+" and "/", padded with "="), in plain Lua.
+--- An SDK may use a faster one from its engine instead (core.base64).
+function M.base64(s)
+  local out, n = {}, #s
+  local full = n - n % 3
+  for i = 1, full, 3 do
+    local a, b, c = s:byte(i, i + 2)
+    local v = a * 65536 + b * 256 + c
+    out[#out + 1] = B64CHAR[math.floor(v / 262144)] .. B64CHAR[math.floor(v / 4096) % 64]
+      .. B64CHAR[math.floor(v / 64) % 64] .. B64CHAR[v % 64]
+  end
+  local rest = n - full
+  if rest == 1 then
+    local v = s:byte(n) * 65536
+    out[#out + 1] = B64CHAR[math.floor(v / 262144)] .. B64CHAR[math.floor(v / 4096) % 64] .. '=='
+  elseif rest == 2 then
+    local a, b = s:byte(n - 1, n)
+    local v = a * 65536 + b * 256
+    out[#out + 1] = B64CHAR[math.floor(v / 262144)] .. B64CHAR[math.floor(v / 4096) % 64]
+      .. B64CHAR[math.floor(v / 64) % 64] .. '='
+  end
+  return table.concat(out)
+end
+
 -- ------------------------------------------------------------ handshake
 
 local function hexToBytes(h)
@@ -462,6 +500,10 @@ end
 --- watchdog and a lost runner end a pause even when it refuses.
 --- `core.viewProvider`, when set, is the game's 3D view provider: a function
 --- returning the view (see M.encodeView3d) or nil for no view right now.
+--- `core.frameProvider`, when set, is the game's frame provider (section 11):
+--- fn(callback) takes the next frame the game draws and calls
+--- callback(pngBytes, width, height), at once or later, or callback(nil)
+--- for none. `core.base64`, when set, replaces the plain Lua encoder.
 function M.newCore(initialScale, apply)
   initialScale = initialScale or 1
   local self = {
@@ -469,6 +511,7 @@ function M.newCore(initialScale, apply)
     clockMs = 0, frames = 0, apply = apply,
   }
   local realNow, watchdogAt, timeoutMs, advance = 0, nil, M.TIMEOUT_DEFAULT, nil
+  local capture, current, frameIds = nil, nil, 0  -- section 11
   local out = {}
 
   local function state()
@@ -501,11 +544,94 @@ function M.newCore(initialScale, apply)
 
   function self.state() return state() end
   function self.engineScale() return engineScale() end
-  function self.busy() return advance ~= nil end
+  function self.busy() return advance ~= nil or capture ~= nil end
   function self.take() local t = out; out = {}; return t end
 
+  -- ------------------------------------------------ game frames (section 11)
+
+  local function encode64(bytes)
+    if type(self.base64) == 'function' then
+      local fine, text = pcall(self.base64, bytes)
+      if fine and type(text) == 'string' then return text end
+    end
+    return M.base64(bytes)
+  end
+
+  local function chunkOf(frame, offset)
+    local last = math.min(offset + M.FRAME.CHUNK_BYTES, frame.bytes)
+    return encode64(frame.png:sub(offset + 1, last))
+  end
+
+  -- A pause's watchdog counts again from now, as for state.
+  local function rearm()
+    if self.paused and watchdogAt ~= nil then arm(timeoutMs) end
+  end
+
+  -- The PNG the provider gave, checked against the limits, or nil.
+  local function acceptFrame(png, width, height)
+    local F = M.FRAME
+    if type(png) ~= 'string' or #png < 1 or #png > F.MAX_BYTES then return nil end
+    width, height = intOrNil(width), intOrNil(height)
+    if not width or not height or width < 1 or height < 1 or width > F.MAX_SIDE or height > F.MAX_SIDE then
+      return nil
+    end
+    return { png = png, width = width, height = height, bytes = #png }
+  end
+
+  -- Ends the capture in flight with the frame the provider gave (or none).
+  -- A good one becomes the current frame; none changes nothing.
+  local function finishCapture(png, width, height)
+    local done = capture
+    capture = nil
+    rearm()
+    local result = state()
+    local fine, frame = pcall(acceptFrame, png, width, height)
+    if fine and frame then
+      frameIds = frameIds + 1
+      frame.id = frameIds
+      current = frame
+      result.frame = setmetatable({ id = frame.id, width = frame.width, height = frame.height,
+        bytes = frame.bytes, offset = 0, data = chunkOf(frame, 0) }, OBJECT)
+    else
+      result.frame = M.NULL
+    end
+    return { jsonrpc = '2.0', id = done.id, result = result }
+  end
+
+  local function frameRequest(id, p)
+    if p.id == nil and p.offset == nil then
+      -- Capture: deferred like advance until the provider hands its PNG back.
+      rearm()
+      local token = {}
+      capture = { id = id, startReal = realNow, token = token }
+      local inside, answer = true, nil
+      local function deliver(png, width, height)
+        -- A late or repeated callback (after the guard, a disconnect or a
+        -- newer capture) finds another token, or none, and is ignored.
+        if capture == nil or capture.token ~= token then return end
+        local message = finishCapture(png, width, height)
+        if inside then answer = message else out[#out + 1] = message end
+      end
+      local fine = pcall(self.frameProvider, deliver)
+      inside = false
+      if answer then return answer end
+      if not fine and capture ~= nil and capture.token == token then return finishCapture(nil) end
+      return nil
+    end
+    -- A chunk of the current frame.
+    local n, offset = intOrNil(p.id), intOrNil(p.offset)
+    if not n or not offset or not current or n ~= current.id or offset < 0 or offset >= current.bytes then
+      return err(id, -32602, 'id and offset must name a chunk of the current frame')
+    end
+    rearm()
+    local answer = ok(id)
+    answer.result.frame = setmetatable({ id = current.id, offset = offset, data = chunkOf(current, offset) }, OBJECT)
+    return answer
+  end
+
   --- One request; returns the answer, or nil when it is deferred (advance
-  --- answers from frame() once the game time has run).
+  --- answers from frame() once the game time has run, a frame capture once
+  --- the provider hands its image back or the capture guard runs out).
   function self.handle(r)
     if not isObject(r) then return err(nil, -32600, 'invalid request') end
     local id = intOrNil(r.id)
@@ -559,6 +685,8 @@ function M.newCore(initialScale, apply)
         answer.result.view3d = M.readView3d(self.viewProvider)
       end
       return answer
+    elseif method == 'frame' and type(self.frameProvider) == 'function' then
+      return frameRequest(id, p)
     end
     return err(id, -32601, 'unknown method')
   end
@@ -581,6 +709,10 @@ function M.newCore(initialScale, apply)
     self.frames = self.frames + 1
     if scaledMs ~= nil then self.clockMs = self.clockMs + scaledMs
     elseif not self.paused then self.clockMs = self.clockMs + realMs * self.scale end
+    if capture and realNow - capture.startReal >= M.FRAME.CAPTURE_GUARD_MS then
+      -- No image within the capture guard: the request answers null.
+      out[#out + 1] = finishCapture(nil)
+    end
     if advance then
       if self.clockMs - advance.startClock >= advance.ms then finishAdvance(false)
       elseif realNow - advance.startReal >= advance.guard then finishAdvance(true) end
@@ -600,6 +732,7 @@ function M.newCore(initialScale, apply)
   --- started with, whatever the handler answers (section 4, rule 2).
   function self.disconnect()
     advance = nil
+    capture, current = nil, nil
     watchdogAt = nil
     if not move(false, self.initialScale) then
       self.paused, self.scale = false, self.initialScale

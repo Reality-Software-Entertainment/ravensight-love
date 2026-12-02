@@ -821,12 +821,15 @@ end
   always `1` outside a playtest run.
 - `ravensight.setPlaytestTimeHandler(fn, unscaledTimeStops)`: `fn(scale)` is
   called whenever the scale changes and returns `true` once your game applies
-  it, or `false` to refuse (the runner is told and nothing changes). Pass
+  it, or `false` to refuse (the runner is told and nothing changes). When a
+  pause times out or the runner goes away, the game runs again whatever `fn`
+  answers: `playtestTimeScale()` is no longer `0`, and the runner is told if
+  `fn` refused. Pass
   `unscaledTimeStops = true` when nothing in your game moves on real time
   while paused. `nil` removes the handler.
 - **A game that does not register the handler is not paused.** Its hello
-  tells the runner it cannot be paused, and the runner plays it in real time,
-  exactly as before.
+  says `pause_mode` `none`, so the runner plays it in real time, exactly as
+  before.
 
 The hook is off unless the runner launched the game with its three
 variables (`RAVENSIGHT_PLAYTEST_CONTROL`, `RAVENSIGHT_PLAYTEST_TOKEN` and

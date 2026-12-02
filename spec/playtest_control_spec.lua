@@ -71,7 +71,7 @@ local function test(name, fn) tests[#tests + 1] = { name, fn } end
 
 test('vectors: version 1 and every section present', function()
   eq(V.version, 1, 'version')
-  for _, k in ipairs({ 'limits', 'control_strings', 'activation', 'requests', 'sessions', 'handshake' }) do
+  for _, k in ipairs({ 'limits', 'control_strings', 'activation', 'requests', 'sessions', 'handshake', 'hello_modes' }) do
     assert(V[k] ~= nil, k)
   end
 end)
@@ -127,8 +127,14 @@ test('requests answer as the vectors say and a refused one changes nothing', fun
   end
 end)
 
+--- A session with "handler": true runs with a recording game handler that
+--- accepts until a handler_refuses step says otherwise.
 local function runSession(s)
-  local core = P.newCore(1)
+  local handlerScale, refuses = nil, false
+  local core = P.newCore(1, s.handler and function(scale)
+    handlerScale = scale
+    return not refuses
+  end or nil)
   local pending = {}
   local function collect() for _, m in ipairs(core.take()) do pending[#pending + 1] = m end end
   for n, step in ipairs(s.steps) do
@@ -140,6 +146,9 @@ local function runSession(s)
       local answer = core.handle(step.request)
       if step.expect == 'deferred' then
         eq(answer, nil, where .. ' deferred')
+      elseif step.expect.error then
+        assert(answer and answer.error, where .. ': expected an error')
+        eq(answer.error.code, step.expect.error, where .. ' code')
       else
         assert(answer and answer.result, where .. ': expected a result')
         subset(answer.result, step.expect.result, where)
@@ -167,6 +176,11 @@ local function runSession(s)
       core.disconnect()
     elseif step.expect_engine_scale then
       near(core.engineScale(), step.expect_engine_scale, where .. ' engine scale')
+    elseif step.handler_refuses ~= nil then
+      assert(s.handler, where .. ': handler_refuses needs a handler session')
+      refuses = step.handler_refuses
+    elseif step.expect_handler_scale then
+      near(handlerScale, step.expect_handler_scale, where .. ' handler scale')
     else
       error(where .. ': unknown step')
     end
@@ -175,6 +189,20 @@ end
 
 test('sessions run as the vectors say', function()
   for _, s in ipairs(V.sessions) do runSession(s) end
+end)
+
+test('the hello says what the vectors say for a code first SDK', function()
+  local checked = 0
+  for _, c in ipairs(V.hello_modes.cases) do
+    if c.engine_clock == false then
+      local mode, unscaled, capabilities = P.helloMode(false, c.handler, c.unscaled_time_stops)
+      eq(mode, c.expect.pause_mode, c.name .. ' pause_mode')
+      eq(unscaled, c.expect.unscaled_time, c.name .. ' unscaled_time')
+      eq(P.encode(capabilities), P.encode(c.expect.capabilities), c.name .. ' capabilities')
+      checked = checked + 1
+    end
+  end
+  assert(checked >= 4, 'code first rows checked')
 end)
 
 test('handshake proofs match the vectors', function()
@@ -411,6 +439,7 @@ test('channel: the watchdog notification goes to the runner', function()
   local a = answers(sock)
   eq(a[1].method, 'auto_resumed', 'notified')
   eq(a[1].params.reason, 'timeout', 'reason')
+  eq(a[1].params.handler_refused, false, 'no handler refused')
   eq(core.engineScale(), 1, 'running')
   assert(not ch.closed, 'still open')
 end)

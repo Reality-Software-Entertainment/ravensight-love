@@ -13,7 +13,8 @@
 -- This engine has no global game clock the SDK could stop, so the hook is a
 -- value: the game multiplies its own dt by the scale the SDK reports (0 while
 -- paused) and registers a handler to say it does. Without a handler the hello
--- advertises no capabilities and the runner plays the game in real time.
+-- says pause_mode "none" with no capabilities and the runner plays the game
+-- in real time.
 --
 -- The nonce in the control string is the HMAC key of a mutual handshake. It
 -- never crosses the socket and is never logged or written anywhere.
@@ -273,6 +274,19 @@ function M.shouldActivate(getenv, desktop, switchedOff)
   return M.parseControl(getenv('RAVENSIGHT_PLAYTEST_CONTROL')) ~= nil
 end
 
+--- What the hello says about time (contract section 3, `hello_modes` in the
+--- vectors). `engineClock` is true when the SDK can stop the engine's own
+--- clock (never in the code first SDKs that ship this file), `hooked` when
+--- the game registered a handler, `stops` what it declared about unscaled
+--- time. Returns pause_mode, unscaled_time, capabilities. Without a clock or
+--- a handler nothing would stop, so the hello says "none", "unknown" and no
+--- capabilities, whatever the game declared.
+function M.helloMode(engineClock, hooked, stops)
+  if hooked then return 'callback', stops and 'stops' or 'keeps_running', M.CAPABILITIES end
+  if engineClock then return 'engine', 'keeps_running', M.CAPABILITIES end
+  return 'none', 'unknown', M.EMPTY_ARRAY
+end
+
 -- ------------------------------------------------------------ handshake
 
 local function hexToBytes(h)
@@ -323,7 +337,8 @@ end
 
 --- The engine neutral state machine every SDK shares. `apply(scale)` is the
 --- game's handler, called with the scale the game should run at (0 paused)
---- whenever it changes; false or an error refuses the change.
+--- whenever it changes; false or an error refuses a runner's request. The
+--- watchdog and a lost runner end a pause even when it refuses.
 function M.newCore(initialScale, apply)
   initialScale = initialScale or 1
   local self = {
@@ -438,14 +453,19 @@ function M.newCore(initialScale, apply)
       if self.clockMs - advance.startClock >= advance.ms then finishAdvance(false)
       elseif realNow - advance.startReal >= advance.guard then finishAdvance(true) end
     elseif self.paused and watchdogAt ~= nil and realNow >= watchdogAt then
-      move(false, self.scale)
+      -- A pause always ends (section 4, rule 1): the handler is asked once
+      -- for the running scale, and whatever it answers the clock runs again.
+      -- The runner learns whether the game's own code refused.
+      local refused = not move(false, self.scale)
+      if refused then self.paused = false end
       watchdogAt = nil
       out[#out + 1] = { jsonrpc = '2.0', method = 'auto_resumed',
-        params = { reason = 'timeout', clock_ms = self.clockMs } }
+        params = { reason = 'timeout', clock_ms = self.clockMs, handler_refused = refused } }
     end
   end
 
-  --- The runner is gone: the game's own clock comes back.
+  --- The runner is gone: the game's own clock comes back at the scale it
+  --- started with, whatever the handler answers (section 4, rule 2).
   function self.disconnect()
     advance = nil
     watchdogAt = nil

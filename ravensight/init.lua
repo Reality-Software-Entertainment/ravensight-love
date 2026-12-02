@@ -298,14 +298,14 @@ local function startPlaytestTime(options)
     randomBytes = function(n) return P.hexToBytes(randomHex(n)) end,
     connect = transport.connect, connected = transport.connected,
     hello = function()
+      local pauseMode, unscaledTime, capabilities = P.helloMode(false, timeHandler ~= nil, timeStops)
       local major, minor, revision = 0, 0, 0
       if love.getVersion then major, minor, revision = love.getVersion() end
       return {
         run_id = runId, sdk = 'love', sdk_version = Core.VERSION,
         engine = string.format('LOVE %d.%d.%d', major, minor, revision),
-        capabilities = timeHandler and P.CAPABILITIES or P.EMPTY_ARRAY,
-        pause_mode = timeHandler and 'callback' or 'none',
-        unscaled_time = timeHandler and (timeStops and 'stops' or 'keeps_running') or 'unknown',
+        -- No engine clock to stop here: "callback" with a handler, else "none".
+        capabilities = capabilities, pause_mode = pauseMode, unscaled_time = unscaledTime,
       }
     end,
   })

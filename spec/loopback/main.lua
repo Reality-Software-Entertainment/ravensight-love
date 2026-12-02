@@ -40,8 +40,9 @@ local channel = P.newChannel({
   randomBytes = function(n) return P.hexToBytes(randomHex(n)) end,
   connect = transport.connect, connected = transport.connected,
   hello = function()
+    local mode, unscaled, capabilities = P.helloMode(false, true, false)
     return { run_id = 'run_loop', sdk = 'love', sdk_version = 'test', engine = 'LOVE',
-      capabilities = P.CAPABILITIES, pause_mode = 'callback', unscaled_time = 'keeps_running' }
+      capabilities = capabilities, pause_mode = mode, unscaled_time = unscaled }
   end,
 })
 
@@ -109,6 +110,7 @@ local runner = coroutine.create(function()
   local note
   repeat note = P.decode(readLine()) until note.method
   check(note.method == 'auto_resumed' and note.params.reason == 'timeout', 'the watchdog resumed the game and said so')
+  check(note.params.handler_refused == false, 'the handler accepted the resume')
   check(core.engineScale() == 1, 'running after the watchdog')
   request('pause')
   check(core.engineScale() == 0, 'paused again')

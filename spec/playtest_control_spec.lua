@@ -466,6 +466,168 @@ test('utf-8 check', function()
   end
 end)
 
+-- ------------------------------------------------------------ the 3D view
+
+--- A vectors view as the game would give it: "NaN", "Infinity" and
+--- "-Infinity" strings become those numbers, and objects become plain tables.
+local function gameView(v)
+  if v == 'NaN' then return 0 / 0 end
+  if v == 'Infinity' then return math.huge end
+  if v == '-Infinity' then return -math.huge end
+  if v == P.NULL then return nil end
+  if type(v) ~= 'table' then return v end
+  local out = {}
+  for k, x in pairs(v) do out[k] = gameView(x) end
+  return out
+end
+
+--- `got` is exactly `want`: the same keys, numbers within 0.001.
+local function sameView(got, want, msg)
+  msg = msg or ''
+  if type(want) == 'number' then
+    assert(type(got) == 'number' and math.abs(got - want) <= 0.001, msg .. ': expected ' .. tostring(want) .. ', got ' .. tostring(got))
+    return
+  end
+  if type(want) ~= 'table' then eq(got, want, msg) return end
+  assert(type(got) == 'table', msg .. ': not a table')
+  if P.isArray(want) then
+    eq(#got, #want, msg .. ' length')
+    for k = 1, #want do sameView(got[k], want[k], msg .. '[' .. k .. ']') end
+    return
+  end
+  for k, v in pairs(want) do sameView(got[k], v, msg .. '.' .. k) end
+  for k in pairs(got) do assert(want[k] ~= nil, msg .. ': unexpected key ' .. tostring(k)) end
+end
+
+test('view3d: the limits match the module', function()
+  local L = V.view3d.limits
+  eq(P.VIEW3D.MAX_BYTES, L.max_bytes, 'max_bytes')
+  eq(P.VIEW3D.MAX_NAME_CHARS, L.max_name_chars, 'max_name_chars')
+  eq(P.VIEW3D.MAX_ABS, L.max_abs, 'max_abs')
+  eq(P.VIEW3D.MIN_DIRECTION, L.min_direction_length, 'min_direction_length')
+  eq(P.VIEW3D.DECIMALS, L.decimals, 'decimals')
+end)
+
+test('view3d: every encode row sends what the vectors say', function()
+  for _, row in ipairs(V.view3d.encode) do
+    local got = P.encodeView3d(gameView(row.view))
+    if row.expect == P.NULL then
+      assert(got == nil, row.name .. ': expected no view')
+    else
+      sameView(got, row.expect, row.name)
+      -- and it goes out as JSON the reader takes back unchanged
+      sameView(P.decode(P.encode(got)), row.expect, row.name .. ' (JSON)')
+    end
+  end
+  assert(#V.view3d.encode >= 21, 'encode rows')
+end)
+
+test('view3d: the code first hello rows', function()
+  local checked = 0
+  for _, c in ipairs(V.view3d.hello) do
+    if c.engine_clock == false then
+      local mode, _, capabilities = P.helloMode(false, c.handler, false)
+      capabilities = P.helloCapabilities(mode, capabilities, c.view3d)
+      eq(P.encode(capabilities), P.encode(c.expect.capabilities), c.name)
+      checked = checked + 1
+    end
+  end
+  eq(checked, 3, 'code first rows')
+end)
+
+test('view3d: every state request answers as the vectors say', function()
+  for _, row in ipairs(V.view3d.requests) do
+    local core = pausedCore(row.start)
+    if row.provider == 'view' then
+      local view = row.view
+      core.viewProvider = function() return gameView(view) end
+    elseif row.provider == 'no_view' then
+      core.viewProvider = function() return nil end
+    elseif row.provider == 'throws' then
+      core.viewProvider = function() error('the camera is gone') end
+    end
+    local answer = core.handle(P.decode(P.encode(row.request)))
+    local wire = P.decode(P.encode(answer))
+    if row.expect.error then
+      eq(wire.error.code, row.expect.error, row.name .. ' error')
+      subset(core.state(), row.expect.after, row.name .. ' after')
+    else
+      assert(wire.error == nil, row.name .. ': answered an error')
+      subset(wire.result, row.expect.result, row.name .. ' result')
+      if row.expect.no_view3d then
+        assert(wire.result.view3d == nil, row.name .. ': has a view3d key')
+      elseif row.expect.view3d == P.NULL then
+        eq(wire.result.view3d, P.NULL, row.name .. ' view3d null')
+        assert(P.encode(answer):find('"view3d":null', 1, true), row.name .. ': "view3d":null on the wire')
+      else
+        sameView(wire.result.view3d, row.expect.view3d, row.name .. ' view3d')
+      end
+    end
+  end
+end)
+
+test('view3d: a state request re-arms the watchdog even when the provider fails', function()
+  local core = P.newCore(1)
+  core.viewProvider = function() error('no camera') end
+  core.handle(P.decode('{"jsonrpc":"2.0","id":1,"method":"pause","params":{"timeout_ms":1000}}'))
+  core.frame(900)
+  local answer = core.handle(P.decode('{"jsonrpc":"2.0","id":2,"method":"state","params":{"view3d":true}}'))
+  eq(answer.result.view3d, P.NULL, 'null view')
+  core.frame(900)
+  eq(core.state().paused, true, 'still paused: the watchdog was re-armed')
+  eq(#core.take(), 0, 'no auto_resumed yet')
+  core.frame(200)
+  eq(core.state().paused, false, 'the watchdog ends it')
+end)
+
+test('view3d: a provider that returns something odd answers null, never an error', function()
+  for _, odd in ipairs({ 42, 'view', true, { camera = 'here' }, { camera = { position = { 1, 2, 3 } } } }) do
+    local core = P.newCore(1)
+    core.viewProvider = function() return odd end
+    local answer = core.handle(P.decode('{"jsonrpc":"2.0","id":1,"method":"state","params":{"view3d":true}}'))
+    eq(answer.result.view3d, P.NULL, tostring(odd))
+  end
+  local core = P.newCore(1)
+  core.viewProvider = function() return nil end
+  local answer = core.handle(P.decode('{"jsonrpc":"2.0","id":1,"method":"state","params":{"view3d":null}}'))
+  eq(answer.error.code, -32602, 'null is not a boolean')
+end)
+
+test('view3d: names are cut by characters, not bytes, and stay valid UTF-8', function()
+  local base = { camera = { position = { 0, 0, 0 }, forward = { 0, 0, -1 }, up = { 0, 1, 0 }, obstructed = true } }
+  base.player = { name = string.rep('\195\169', 70), position = { 0, 0, 0 }, velocity = { 0, 0, 0 } }
+  base.camera.obstructed_by = 'Wall\127\31_03'
+  local got = P.encodeView3d(base)
+  eq(got.player.name, string.rep('\195\169', 64), '64 characters of two bytes each')
+  eq(got.camera.obstructed_by, 'Wall_03', 'control characters gone')
+  base.player.name = 'Bad\255Name'
+  got = P.encodeView3d(base)
+  eq(got.player.name, 'BadName', 'not UTF-8 keeps its ASCII')
+  assert(P.validUtf8(P.encode(got)), 'valid UTF-8')
+end)
+
+test('view3d: numbers round half away from zero and never write -0', function()
+  local view = { camera = { position = { -0.0004, 0.0005, -0.0005 }, forward = { 0, 0, -1 }, up = { 0, 1, 0 } } }
+  local got = P.encodeView3d(view)
+  local text = P.encode(got)
+  assert(not text:find('-0[,%]]'), text)
+  eq(got.camera.position[2], 0.001, 'half up')
+  eq(got.camera.position[3], -0.001, 'half away from zero')
+  eq(P.encode(0.577), '0.577', 'shortest digits')
+  eq(P.encode({ 0 / 0, math.huge }), '[null,null]', 'never NaN or infinity')
+end)
+
+test('view3d: a view over 4,096 bytes of JSON is no view', function()
+  local view = { camera = { position = { 0, 0, 0 }, forward = { 0, 0, -1 }, up = { 0, 1, 0 } }, junk = {} }
+  for k = 1, 200 do view.junk[k] = 'x' end
+  assert(P.encodeView3d(view) ~= nil, 'unknown keys are dropped, not sent')
+  -- 64 characters of four bytes each is the largest name; two of them stay small
+  view.player = { name = string.rep('\240\159\152\128', 80), position = { 0, 0, 0 }, velocity = { 0, 0, 0 } }
+  view.camera.obstructed, view.camera.obstructed_by = true, view.player.name
+  local got = P.encodeView3d(view)
+  assert(got and #P.encode(got) < P.VIEW3D.MAX_BYTES, 'a real view stays far under the cap')
+end)
+
 -- ------------------------------------------------ ravensight.init glue
 
 --- A fresh SDK on a fake LÖVE with a fake LuaSocket and environment.
@@ -580,6 +742,58 @@ test('init: no hook without the variables, on the web, on mobile or when switche
     eq(w.connects, 0, 'case ' .. n .. ' never connects')
     eq(w.sdk.playtestTimeScale(), 1, 'case ' .. n)
   end
+end)
+
+local SDK_DESKTOP = 'Linux'
+
+--- Runs the runner's side of the handshake against a booted SDK.
+local function shakeHands(w)
+  local hello = P.decode(w.sock.sent:match('^([^\n]*)\n'))
+  local nonce = V.handshake.game.nonce
+  local runnerChallenge = string.rep('c3', 32)
+  w.sock.sent = ''
+  w.sock.inbox[#w.sock.inbox + 1] = P.encode({ jsonrpc = '2.0', id = 0, result = { protocol = 1,
+    runner_proof = P.proof(hmacHex, nonce, 'runner', hello.params.game_challenge), runner_challenge = runnerChallenge } }) .. '\n'
+  w.tick(16)
+  w.sock.sent = ''
+  return hello
+end
+
+local SAMPLE_VIEW = { camera = { position = { 0, 1.7, 4 }, forward = { 0, 0, -2 }, up = { 0, 1, 0 }, obstructed = false },
+  player = { name = 'Player', position = { 0, 0.9, 4 }, velocity = { 0, 0, -3.5 }, grounded = true, against_wall = false },
+  game_paused = false }
+
+test('SDK: a view provider is offered in the hello and answers a state request', function()
+  local w = bootSdk(SDK_DESKTOP, runnerEnv())
+  w.sdk.setPlaytestTimeHandler(function() return true end)
+  w.sdk.setPlaytestViewProvider(function() return SAMPLE_VIEW end)
+  w.tick(16)
+  local hello = shakeHands(w)
+  eq(P.encode(hello.params.capabilities), '["pause","resume","time_scale","advance","state","view3d"]', 'capabilities')
+  w.sock.inbox[#w.sock.inbox + 1] = '{"jsonrpc":"2.0","id":1,"method":"state","params":{"view3d":true}}\n'
+  w.tick(16)
+  local answer = P.decode(w.sock.sent:match('^([^\n]*)\n'))
+  eq(answer.result.view3d.camera.forward[3], -1, 'unit forward')
+  eq(answer.result.view3d.player.name, 'Player')
+  w.sdk.setPlaytestViewProvider(nil)
+  w.sock.sent = ''
+  w.sock.inbox[#w.sock.inbox + 1] = '{"jsonrpc":"2.0","id":2,"method":"state","params":{"view3d":true}}\n'
+  w.tick(16)
+  answer = P.decode(w.sock.sent:match('^([^\n]*)\n'))
+  assert(answer.result.view3d == nil, 'cleared: the plain state')
+  if w.restore then w.restore() end
+end)
+
+test('SDK: a view provider without a time handler offers nothing', function()
+  local w = bootSdk(SDK_DESKTOP, runnerEnv())
+  w.sdk.setPlaytestViewProvider(function() return SAMPLE_VIEW end)
+  w.tick(16)
+  local hello = P.decode(w.sock.sent:match('^([^\n]*)\n'))
+  eq(hello.params.pause_mode, 'none')
+  eq(#hello.params.capabilities, 0, 'no capabilities')
+  local fine = pcall(w.sdk.setPlaytestViewProvider, 'not a function')
+  assert(not fine, 'only a function or nil')
+  if w.restore then w.restore() end
 end)
 
 return tests

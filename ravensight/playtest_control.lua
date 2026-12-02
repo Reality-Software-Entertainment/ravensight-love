@@ -216,9 +216,16 @@ end
 
 local encode
 
+-- A number never goes out as NaN or infinity (null instead), and a fraction
+-- is written in the fewest digits that read back as the same number, so
+-- 0.577 is "0.577" and not "0.57699999999999996".
 local function encodeNumber(v)
   if v ~= v or v == math.huge or v == -math.huge then return 'null' end
   if v % 1 == 0 and v >= -2 ^ 53 and v <= 2 ^ 53 then return string.format('%d', v) end
+  for digits = 15, 16 do
+    local s = string.format('%.' .. digits .. 'g', v)
+    if tonumber(s) == v then return s end
+  end
   return string.format('%.17g', v)
 end
 
@@ -287,6 +294,120 @@ function M.helloMode(engineClock, hooked, stops)
   return 'none', 'unknown', M.EMPTY_ARRAY
 end
 
+-- ------------------------------------------------------------ the 3D view
+
+-- The 3D view (contract section 9): a game that registers a view provider
+-- can answer a state request's {"view3d": true} with its camera, player
+-- body and level bounds, in metres with Y up. The runner that launched the
+-- game reads it on the same machine; it is never sent anywhere else.
+M.VIEW3D = { MAX_BYTES = 4096, MAX_NAME_CHARS = 64, MAX_ABS = 1000000, MIN_DIRECTION = 0.000001, DECIMALS = 3 }
+
+--- The hello's capabilities with the 3D view offered (vectors view3d.hello):
+--- "view3d" after the others when the game can answer it, never for a
+--- pause_mode "none" hello, which lists nothing.
+function M.helloCapabilities(pauseMode, capabilities, view3d)
+  if pauseMode == 'none' or not view3d then return capabilities end
+  local out = setmetatable({}, ARRAY)
+  for k = 1, #capabilities do out[k] = capabilities[k] end
+  out[#out + 1] = 'view3d'
+  return out
+end
+
+-- Rounded to 3 decimals, half away from zero, never -0.
+local function round3(v)
+  local r = math.floor(math.abs(v) * 1000 + 0.5) / 1000
+  if v < 0 then r = -r end
+  if r == 0 then r = 0 end
+  return r
+end
+
+-- A name without control characters (below U+0020, and U+007F), cut to 64
+-- characters (code points, not bytes). Text that is not UTF-8 keeps only its
+-- ASCII, so the answer stays valid JSON.
+local function cleanName(value)
+  if type(value) == 'number' then value = tostring(value) end
+  if type(value) ~= 'string' then return '' end
+  local s = value:gsub('[%z\1-\31\127]', '')
+  if not M.validUtf8(s) then s = s:gsub('[\128-\255]', '') end
+  local count, i, n = 0, 1, #s
+  while i <= n do
+    local c = s:byte(i)
+    if c < 0x80 or c >= 0xC0 then
+      count = count + 1
+      if count > M.VIEW3D.MAX_NAME_CHARS then return s:sub(1, i - 1) end
+    end
+    i = i + 1
+  end
+  return s
+end
+
+--- What an SDK sends for the view its game gave (contract section 9, "What
+--- an SDK sends"; vectors view3d.encode). `raw` is a table with the wire's
+--- keys (vectors as {x, y, z}). Returns the view to send, or nil when there
+--- is none to send: no camera, a number that is not finite or above a
+--- million in size, a vector that is not three numbers, a direction too
+--- short to scale, or more than 4,096 bytes of JSON.
+function M.encodeView3d(raw)
+  if type(raw) ~= 'table' or type(raw.camera) ~= 'table' then return nil end
+  local L = M.VIEW3D
+  local bad = false
+  local function vec(v)
+    if type(v) ~= 'table' or v[4] ~= nil then bad = true return { 0, 0, 0 } end
+    local out = {}
+    for k = 1, 3 do
+      local n = v[k]
+      if type(n) ~= 'number' or n ~= n or math.abs(n) > L.MAX_ABS then bad = true return { 0, 0, 0 } end
+      out[k] = n
+    end
+    return out
+  end
+  local function rounded(v)
+    local x = vec(v)
+    return setmetatable({ round3(x[1]), round3(x[2]), round3(x[3]) }, ARRAY)
+  end
+  local function unit(v)
+    local x = vec(v)
+    local length = math.sqrt(x[1] * x[1] + x[2] * x[2] + x[3] * x[3])
+    if bad or not (length >= L.MIN_DIRECTION) then bad = true return M.EMPTY_ARRAY end
+    return setmetatable({ round3(x[1] / length), round3(x[2] / length), round3(x[3] / length) }, ARRAY)
+  end
+  local c = raw.camera
+  local camera = setmetatable({ position = rounded(c.position), forward = unit(c.forward), up = unit(c.up),
+    obstructed = c.obstructed == true }, OBJECT)
+  if camera.obstructed then
+    local by = cleanName(c.obstructed_by)
+    if by ~= '' then camera.obstructed_by = by end
+  end
+  local out = setmetatable({ camera = camera }, OBJECT)
+  if type(raw.player) == 'table' then
+    local p = raw.player
+    local name = cleanName(p.name)
+    if name == '' then name = 'player' end
+    out.player = setmetatable({ name = name, position = rounded(p.position), velocity = rounded(p.velocity),
+      grounded = p.grounded == true, against_wall = p.against_wall == true }, OBJECT)
+  end
+  if type(raw.world) == 'table' then
+    local min, max = rounded(raw.world.min), rounded(raw.world.max)
+    if min[1] <= max[1] and min[2] <= max[2] and min[3] <= max[3] then
+      out.world = setmetatable({ min = min, max = max }, OBJECT)
+    end
+  end
+  out.game_paused = raw.game_paused == true
+  if bad then return nil end
+  if #encode(out) > L.MAX_BYTES then return nil end
+  return out
+end
+
+--- The view3d of a state answer: the provider's view encoded, or M.NULL
+--- when it has none, raises an error or gives a view that cannot be sent.
+function M.readView3d(provider)
+  local fine, raw = pcall(provider)
+  if not fine or raw == nil then return M.NULL end
+  local encoded, view = pcall(M.encodeView3d, raw)
+  if not encoded or view == nil then return M.NULL end
+  return view
+end
+
 -- ------------------------------------------------------------ handshake
 
 local function hexToBytes(h)
@@ -339,6 +460,8 @@ end
 --- game's handler, called with the scale the game should run at (0 paused)
 --- whenever it changes; false or an error refuses a runner's request. The
 --- watchdog and a lost runner end a pause even when it refuses.
+--- `core.viewProvider`, when set, is the game's 3D view provider: a function
+--- returning the view (see M.encodeView3d) or nil for no view right now.
 function M.newCore(initialScale, apply)
   initialScale = initialScale or 1
   local self = {
@@ -425,8 +548,17 @@ function M.newCore(initialScale, apply)
         guard = ms / self.scale + M.GUARD_EXTRA_MS }
       return nil
     elseif method == 'state' then
+      if p.view3d ~= nil and type(p.view3d) ~= 'boolean' then
+        return err(id, -32602, 'view3d must be true or false')
+      end
       if self.paused and watchdogAt ~= nil then arm(timeoutMs) end
-      return ok(id)
+      local answer = ok(id)
+      -- The 3D view (section 9): only from a game with a view provider. A
+      -- provider that fails answers null; the request still answers.
+      if p.view3d == true and type(self.viewProvider) == 'function' then
+        answer.result.view3d = M.readView3d(self.viewProvider)
+      end
+      return answer
     end
     return err(id, -32601, 'unknown method')
   end

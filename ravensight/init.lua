@@ -273,6 +273,7 @@ local timeChannel   -- the channel to the runner, while the hook is on
 local timeCore      -- its state machine
 local timeHandler   -- the game's handler, function(scale) -> true
 local timeStops = false
+local viewProvider  -- the game's 3D view provider, function() -> view or nil
 local timeLast      -- love.timer.getTime() at the last tick
 
 local function startPlaytestTime(options)
@@ -291,6 +292,7 @@ local function startPlaytestTime(options)
     if timeHandler then return timeHandler(scale) end
     return true
   end)
+  timeCore.viewProvider = viewProvider
   local runId = os_getenv('RAVENSIGHT_PLAYTEST_RUN_ID')
   timeChannel = P.newChannel({
     port = port, nonce = nonce, core = timeCore,
@@ -299,6 +301,7 @@ local function startPlaytestTime(options)
     connect = transport.connect, connected = transport.connected,
     hello = function()
       local pauseMode, unscaledTime, capabilities = P.helloMode(false, timeHandler ~= nil, timeStops)
+      capabilities = P.helloCapabilities(pauseMode, capabilities, viewProvider ~= nil)
       local major, minor, revision = 0, 0, 0
       if love.getVersion then major, minor, revision = love.getVersion() end
       return {
@@ -1115,6 +1118,25 @@ function ravensight.setPlaytestTimeHandler(fn, unscaledTimeStops)
   assert(fn == nil or type(fn) == 'function', 'ravensight.setPlaytestTimeHandler: pass a function or nil')
   timeHandler = fn
   timeStops = unscaledTimeStops == true
+end
+
+--- Registers the game's 3D view for the playtest: fn() returns a table in
+--- metres with Y up,
+---   { camera = { position = {x, y, z}, forward = {x, y, z}, up = {x, y, z},
+---                obstructed = false, obstructed_by = 'Wall' },
+---     player = { name = 'Player', position = {...}, velocity = {...},
+---                grounded = true, against_wall = false },   -- optional
+---     world = { min = {x, y, z}, max = {x, y, z} },           -- optional
+---     game_paused = false }
+--- or nil when there is no 3D view right now. Only the playtest runner that
+--- launched the game reads it, on this machine, when it asks; nothing is
+--- sent to Ravensight. Register it with the time handler, before the first
+--- ravensight.update, so the runner hears the game offers it. Pass nil to
+--- remove it.
+function ravensight.setPlaytestViewProvider(fn)
+  assert(fn == nil or type(fn) == 'function', 'ravensight.setPlaytestViewProvider: pass a function or nil')
+  viewProvider = fn
+  if timeCore then timeCore.viewProvider = fn end
 end
 
 return ravensight

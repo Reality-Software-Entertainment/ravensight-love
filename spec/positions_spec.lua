@@ -396,7 +396,7 @@ return {
       eq(#tracked, 2, 'sampling again once restored')
       desk.stopSamplingPositions()
       eq(desk.isSamplingPositions(), false)
-      eq(sdk.VERSION, '0.9.0')
+      eq(sdk.VERSION, '0.10.0')
     end)
     _G.print = realPrint
     _G.love = nil

@@ -40,7 +40,7 @@ local Hmac = require(((...):gsub('core$', 'hmac')))
 local Core = {}
 Core.__index = Core
 
-Core.VERSION = '0.9.0'
+Core.VERSION = '0.10.0'
 Core.MAX_BATCH_SIZE = 50
 --- Sampled positions: the intervals, in seconds, a game's settings may give
 --- (anything else is off), and the most samples one session sends.

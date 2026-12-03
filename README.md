@@ -335,6 +335,8 @@ end
 | `debug` | `false` | Print informational messages too. Warnings always print. |
 | `performance` | `false` | Sample the frame rate once a second and send one `health` event per session. See "Typed events". |
 | `errorCapture` | `true` | `false` turns automatic error capture off for this game build. See "Error capture". The manual `ravensight.error` still works. |
+| `playtestControl` | `true` | `false` keeps the playtest pause hook off for this build, even in a playtest run. See "Playtest time control". |
+| `playtestFrames` | `true` | `false` stops the SDK sending the playtest runner pictures of your game's screen. See "Game frames for the playtest". |
 
 ### Functions
 
@@ -793,6 +795,131 @@ same `RAVENSIGHT_PLAYTEST_TOKEN` and `RAVENSIGHT_PLAYTEST_RUN_ID` variables as
 every other SDK: it then uses a throwaway id and tags every event as
 synthetic, so persona sessions never mix with real players.
 
+### Playtest time control
+
+A playtest runner can pause your game while its playtester decides what to
+do, slow it down, or run it for an exact stretch of game time, so a slow
+decision never costs the player a life. LÖVE has no global game clock the
+SDK could stop, so your game does it: multiply your `dt` by
+`ravensight.playtestTimeScale()` and register a handler.
+
+```lua
+function love.load()
+  -- Register before the first ravensight.update.
+  ravensight.setPlaytestTimeHandler(function(scale) return true end)
+  ravensight.init({ ingestKey = "gt_live_..." })
+end
+
+function love.update(dt)
+  ravensight.update(dt)
+  local gameDt = dt * ravensight.playtestTimeScale() -- 0 while paused
+  world:update(gameDt)
+end
+```
+
+- `ravensight.playtestTimeScale()` is `0` while the runner holds the game
+  paused, a number below 1 while it slows the game, and `1` otherwise. It is
+  always `1` outside a playtest run.
+- `ravensight.setPlaytestTimeHandler(fn, unscaledTimeStops)`: `fn(scale)` is
+  called whenever the scale changes and returns `true` once your game applies
+  it, or `false` to refuse (the runner is told and nothing changes). When a
+  pause times out or the runner goes away, the game runs again whatever `fn`
+  answers: `playtestTimeScale()` is no longer `0`, and the runner is told if
+  `fn` refused. Pass
+  `unscaledTimeStops = true` when nothing in your game moves on real time
+  while paused. `nil` removes the handler.
+- **A game that does not register the handler is not paused.** Its hello
+  says `pause_mode` `none`, so the runner plays it in real time, exactly as
+  before.
+
+The hook is off unless the runner launched the game with its three
+variables (`RAVENSIGHT_PLAYTEST_CONTROL`, `RAVENSIGHT_PLAYTEST_TOKEN` and
+`RAVENSIGHT_PLAYTEST_RUN_ID`) on Windows, macOS or Linux, so a player's build
+never opens a socket. It needs no ingest key and sends no analytics. The
+game connects only to `127.0.0.1`, and each side proves it holds the
+launch's secret before the game obeys anything; the secret itself never
+crosses the socket. A pause always ends: after 30 seconds without word from
+the runner (or the time it asked for), or the moment the runner goes away,
+the game runs again at its own speed. `playtestControl = false` in `init`
+keeps the hook off.
+
+#### 3D view for the playtest
+
+A 3D game can also tell the runner where its camera and player are, so the
+runner can spot a player stuck on the level, fallen out of the world, a
+camera inside a wall or upside down, and moves that go nowhere. It is off
+until you register a view provider, and it needs the time handler too: a
+game whose hello offers no pause offers no view.
+
+```lua
+ravensight.setPlaytestViewProvider(function()
+  if not camera then return nil end -- no 3D view right now (a menu, a loading screen)
+  return {
+    camera = { position = { cx, cy, cz }, forward = { fx, fy, fz }, up = { ux, uy, uz },
+               obstructed = false, obstructed_by = nil },
+    player = { name = "Player", position = { px, py, pz }, velocity = { vx, vy, vz },
+               grounded = true, against_wall = false },        -- optional
+    world = { min = { -30, -1, -30 }, max = { 30, 12, 30 } },   -- optional
+    game_paused = false,                                        -- your own pause menu
+  }
+end)
+```
+
+- Positions are in metres, with Y up. Each vector is a list of three
+  numbers. `forward` and `up` are the camera's directions (any length; the
+  SDK scales them). `obstructed` is true when solid level geometry is inside
+  the camera's near distance, and `obstructed_by` can name it. `world` is the
+  box around the level's solid geometry; without it there is no "fell out of
+  the world" check.
+- The SDK checks the view before it answers: numbers are rounded to 3
+  decimals, names are cleaned and cut to 64 characters, and a view with a
+  number that is not finite or is above 1,000,000, a vector that is not three
+  numbers, or no camera is sent as no view. A provider that raises an error
+  also answers no view; it never stops the game or the runner.
+- Register it next to the time handler, before the first `ravensight.update`,
+  so the hello offers it. `nil` removes it.
+- Only the playtest runner that launched the game reads the view, on the
+  same machine, and only when it asks. Nothing is sent to Ravensight, and
+  nothing is read when no runner asks.
+
+#### Game frames for the playtest
+
+The playtest runner has to see your game. Instead of capturing the screen
+itself (on macOS that needs the Screen Recording permission), it can ask the
+game for a picture of what it just drew. The SDK answers with
+`love.graphics.captureScreenshot`: the next frame your game draws, the whole
+window at its pixel size, as a PNG. This works while the runner holds the
+game paused, because your game keeps drawing at scale 0, and it runs no game
+time.
+
+It is on by default and needs nothing from you beyond the time handler: a
+game whose hello offers no pause offers no frames either. Keep calling
+`ravensight.update(dt)` every frame, paused or not; the picture is sent on
+the update after the frame is drawn.
+
+- `playtestFrames = false` in `init` turns it off.
+- `ravensight.setPlaytestFrameProvider(fn)` replaces the screenshot with your
+  own picture, for example a canvas you render the game into. `fn(callback)`
+  takes the next frame and calls `callback(pngBytes, width, height)`, with the
+  PNG as a string and its size in pixels, either at once or later (after the
+  frame is drawn), or `callback(nil)` when there is no frame right now. A
+  provider you set is used even with `playtestFrames = false`. `nil` goes
+  back to the default.
+
+```lua
+ravensight.setPlaytestFrameProvider(function(callback)
+  local data = gameCanvas:newImageData()
+  callback(data:encode("png"):getString(), data:getDimensions())
+end)
+```
+
+- A picture that does not arrive within 2 seconds, is empty, is larger than
+  16,384 pixels on a side or 16 MB, or a provider that raises an error is
+  sent as no frame; it never stops the game or the runner.
+- Only the playtest runner that launched the game asks for frames, on the
+  same machine. Nothing is sent to Ravensight, and nothing is captured when
+  no runner asks.
+
 ## Identify players who sign in
 
 If your game has its own login, call `identify()` once the player signs in
@@ -859,6 +986,7 @@ ravensight.resetIdentity()                -- on sign-out
 
 ```
 luajit spec/run.lua                 # the Lua test suite, no LÖVE needed
+love spec/loopback                  # the playtest pause hook over a real loopback socket
 node --test web/bridge.test.mjs     # the love.js bridge, Node 20 or newer
 love example                        # a small game that uses the SDK (inert unless RAVENSIGHT_INGEST_KEY is set)
 ```

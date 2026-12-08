@@ -5,7 +5,7 @@ name: Windows native transport
 # a night when main has not moved since the last green run costs one short job.
 on:
   schedule:
-    - cron: '5 7 * * 1-5'
+    - cron: '5 7 * * 1'
   workflow_dispatch:
 permissions:
   contents: read
